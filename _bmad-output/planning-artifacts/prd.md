@@ -1,5 +1,6 @@
 ---
-stepsCompleted: ['step-01-init', 'step-02-discovery', 'step-02b-vision', 'step-02c-executive-summary', 'step-03-success', 'step-04-journeys']
+stepsCompleted: ['step-01-init', 'step-02-discovery', 'step-02b-vision', 'step-02c-executive-summary', 'step-03-success', 'step-04-journeys', 'step-01b-continue', 'step-05-domain', 'step-06-innovation', 'step-07-project-type', 'step-08-scoping', 'step-09-functional', 'step-10-nonfunctional']
+releaseMode: phased
 inputDocuments:
   - _bmad-output/planning-artifacts/rag_nord_product_brief.md
 documentCounts:
@@ -225,3 +226,230 @@ A librarian messages: *"Ich habe nach dem Thornwall-Abkommen gesucht und nichts 
 | Incremental reindex (delta sync) | Journey 4 |
 | SQLite metadata table for dedup tracking | Journey 4 |
 | Manual dedup override capability | Journey 4 |
+
+## Domain-Specific Requirements
+
+### Compliance & Regulatory
+- No applicable regulations — private, local, community tool
+- Corpus is community-created content; no third-party licensing constraints
+
+### Supported File Types
+
+| Format | Handling |
+|---|---|
+| Google Docs | Export as plain text via Drive API (authoritative source) |
+| DOCX (Microsoft Word) | Extract text via `python-docx` |
+| PDF | Extract text via PyMuPDF / pdfminer; OCR fallback via Tesseract |
+| Excel / Google Sheets | **Ignored** — no extraction, no indexing |
+
+### Format Priority (Cross-Format Dedup)
+
+When the same logical document exists in multiple formats, PDFs are always treated as export artifacts. Priority order:
+1. **Google Doc** — always the canonical source if present
+2. **DOCX** — editable, preferred over PDF
+3. **PDF** — snapshot only; lowest priority
+
+`modifiedTime` and `sha256` comparisons apply only within the same format tier.
+
+### Technical Constraints
+- **Invented vocabulary:** Embedding models have no semantic anchor for faction names, invented legal terms, or made-up places. Fallback full-text substring search is a first-class feature, not an edge case
+- **German OCR:** Tesseract `-l deu`; mixed pages use `deu+eng`. Per-page confidence scoring to distinguish retrieval failure from ingest failure
+- **Vector store scalability:** ~3,000 files × semantic chunks ≈ 20K–60K vectors; Chroma for MVP, Qdrant migration path if needed
+- **Configurable embedding model:** Switchable via env var without code changes
+
+### Integration Requirements
+- **Google Drive API:** OAuth credentials, file listing, Docs export, PDF/DOCX download; rate limits apply at full-reindex scale
+- **Ollama (local LLM):** Streaming inference; model must be pulled locally; no network dependency post-setup
+- **sentence-transformers:** Downloaded once, cached locally for offline use
+
+### Domain-Specific Risks & Mitigations
+
+| Risk | Mitigation |
+|---|---|
+| Silent retrieval failure for invented terms | Fallback substring search; ground-truth adversarial test suite |
+| OCR failure presenting as "no answer" | Per-file ingest log; OCR confidence flagging |
+| Format priority edge case (unexpected PDF-as-authoritative) | Documented assumption in README; re-evaluate if a counterexample surfaces |
+| Embedding model inadequacy for German domain terms | Configurable model; switchable without code changes |
+| Drive API quota exhaustion during full reindex | Incremental sync; retry logic; progress logging |
+| Hallucinated answer trusted by librarian | Citation-first UI; graceful null response is a feature |
+
+## Web Application Specific Requirements
+
+### Project-Type Overview
+
+Rag Nord is a single-page web application serving a small, known user group on desktop browsers in a local network environment. The UI is the librarian's primary interface; the developer's primary interface is the terminal. No public deployment, no SEO, no mobile requirement.
+
+### Technical Architecture Considerations
+
+**SPA Framework**
+- Streamlit or Gradio (decision deferred to implementation); both produce a single-page chat interface with minimal frontend complexity
+- Framework choice criterion: whichever gives streaming support and citation rendering with least custom code
+
+**Browser Matrix**
+- Target: Chrome, Firefox, Safari — latest stable versions, desktop only
+- Mobile: explicitly out of scope
+- No IE/legacy browser support required
+
+**Performance Targets**
+- ≤ 4s to first token on Mac M1 (confirmed in success criteria)
+- Streaming feedback required — no blank wait states; progress visible during generation
+- Page load: not a concern (local network, SPA loads once)
+
+**SEO Strategy**
+- Not applicable — private local tool, no public indexing
+
+**Accessibility Level**
+- Best effort: semantic HTML, keyboard navigation where the framework provides it natively
+- No WCAG compliance target; no screen reader requirement
+- Explicit non-requirement documented to avoid scope creep
+
+### Implementation Considerations
+
+- Citation display must work within the constraints of Streamlit/Gradio's component model — custom HTML/markdown rendering may be needed for filename + page + snippet formatting
+- Responsive layout not required; fixed desktop layout acceptable
+- Session state (multi-turn context within a prep session) is a Growth feature — MVP is stateless per query
+
+## Project Scoping & Phased Development
+
+### MVP Strategy & Philosophy
+
+**Approach:** Problem-solving MVP — deliver the minimum that makes a librarian's pre-session research trustworthy and faster than manual Drive search. A single successful end-to-end use (real session, real question, verified sourced argument) is proof of concept.
+
+**Implementation:** AI-assisted development (solo developer + LLM pair programming).
+
+**Launch Gate:** The MVP is not declared complete until the ground-truth test suite (10–15 adversarial queries written with librarian input) passes. This is a quality gate, not a deliverable.
+
+### MVP Feature Set
+
+**Core Journeys Supported:** All 4 (Librarian happy path, gap-in-record, developer day-one, reindex & troubleshoot)
+
+**Must-Have Capabilities:**
+- `drive_sync.py` — recursive subfolder traversal of Google Drive folder tree; file listing, Docs export, PDF/DOCX download, metadata capture; Excel/Sheets ignored
+- Format priority dedup: Google Doc > DOCX > PDF within same logical document; `modifiedTime` + `sha256` within same format tier
+- `convert_and_chunk.py` — text extraction (PyMuPDF/pdfminer for PDF, `python-docx` for DOCX, Drive export for Docs), Tesseract OCR (`-l deu` / `deu+eng`), semantic chunking, sha256; per-file ingest error log
+- `embed_index.py` — multilingual sentence-transformers (configurable via env var), Chroma disk-backed index
+- `server/app.py` — FastAPI RAG endpoint, streaming response, fallback full-text substring search for invented vocabulary
+- Web UI (Streamlit or Gradio) — SPA, desktop browsers, chat interface, prominent citation display (filename + page + snippet per claim), graceful null response
+- SQLite metadata table for per-file dedup tracking
+- Setup: Python venv + `requirements.txt` (or Docker), clone-to-first-query < 30 min
+
+**Launch Gate (not a build artifact):** Ground-truth test suite — 10–15 adversarial queries written with librarian input; MVP ships when this passes.
+
+### Post-MVP Features (Growth)
+
+- Incremental reindex (delta sync by `modifiedTime`/`sha256`, not full rebuild)
+- Per-file summary + on-demand deep index for large docs (performance optimisation)
+- Multi-turn session context within a prep session
+- Panel/side-by-side UI layout for research workflows
+- Upgrade embedding model to `multilingual-e5-large` if baseline retrieval proves insufficient
+
+### Vision (Future)
+
+- Argument drafting assistance
+- Confidence scoring visible to user
+- Multi-corpus support (separate campaign settings)
+- OCR confidence flagging on scanned/poor-quality pages
+- Hybrid BM25 + semantic / domain-adapted embeddings for invented vocabulary
+
+### Risk Mitigation Strategy
+
+| Risk | Mitigation |
+|---|---|
+| Recursive Drive traversal hits API rate limits at 3K+ files | Batch requests; exponential backoff; progress logging; incremental sync in Growth phase |
+| OCR quality insufficient for scanned PDFs | Flag low-confidence pages in ingest log; librarian can re-run with corrected settings |
+| Embedding model can't anchor invented vocabulary | Fallback substring search in MVP; model swap via config; upgrade path in Growth |
+| Ground-truth suite reveals retrieval failures before launch | Suite is the gate — failures delay launch, not cut scope |
+| AI-assisted dev produces inconsistent code quality | Architect-level review of pipeline design before implementation begins |
+
+## Functional Requirements
+
+### Document Ingestion
+
+- **FR1:** Developer can sync all files from a Google Drive folder tree, including all nested subfolders recursively
+- **FR2:** System automatically ignores unsupported file types (Excel, Google Sheets) during sync
+- **FR3:** System captures Drive metadata for each synced file (fileId, filename, mimeType, modifiedTime, folder path, webViewLink)
+- **FR4:** System resolves format conflicts for the same logical document by applying format priority: Google Doc > DOCX > PDF
+
+### Text Extraction & Processing
+
+- **FR5:** System extracts text from PDF files using text-layer extraction with Tesseract OCR fallback for scanned pages
+- **FR6:** System extracts text from DOCX files
+- **FR7:** System exports Google Docs as plain text via Drive API
+- **FR8:** System performs German-language OCR on scanned pages, with support for mixed German/English pages
+- **FR9:** System computes a content hash (sha256) for each extracted document for deduplication
+- **FR10:** System deduplicates documents with the same logical name within the same format tier using modifiedTime and sha256
+- **FR11:** System chunks extracted text into semantic segments and stores chunk metadata (fileId, filename, page_start, page_end, sha256, snippet)
+
+### Indexing & Embeddings
+
+- **FR12:** Developer can configure the embedding model via environment variable or config file without code changes
+- **FR13:** System computes embeddings for all chunks using the configured multilingual model
+- **FR14:** System stores embeddings in a disk-backed vector index
+
+### Query & Retrieval
+
+- **FR15:** Librarian can submit a natural-language query in German
+- **FR16:** System retrieves the top-K most semantically relevant chunks for a given query
+- **FR17:** System ensures queries containing proper nouns or invented vocabulary are never silently failed, using full-text fallback search when semantic retrieval yields no results
+- **FR18:** System generates a grounded answer by combining retrieved chunks with a locally-running LLM
+- **FR19:** System streams the generated response progressively so the librarian sees tokens building in real time
+- **FR20:** System returns the closest matching content with citations alongside a clear statement that no direct answer was found, when the corpus contains no exact match
+- **FR32:** System assembles citations exclusively from retrieved chunk metadata, never from LLM-generated content
+- **FR35:** System enforces query input length limits to prevent LLM context overflow
+- **FR39:** System blocks a new query submission while a response is actively streaming, or requires the librarian to stop the current response first
+
+### Citation & Answer Presentation
+
+- **FR21:** Librarian can view citations alongside each answer, showing filename, page range, and text snippet per cited chunk
+- **FR22:** Librarian can open the source document directly from a citation link (Google Drive webViewLink)
+- **FR30:** Librarian can stop an in-progress response generation
+- **FR31:** Librarian can copy a response to clipboard
+- **FR36:** Citation display defines behavior when multiple citations are returned (count, ordering, overflow handling)
+- **FR38:** System handles inaccessible or permission-denied Drive citation links gracefully
+- **FR23:** *(Growth)* Librarian can ask follow-up questions within the same session using prior context
+
+### System Reliability & Error Handling
+
+- **FR37:** System displays a clear error state when the LLM is unavailable or times out during response generation
+- **FR33:** System validates required local models (LLM, embedding) are present at startup and provides actionable error if missing
+
+### Corpus Management & Observability
+
+- **FR24:** Developer can view a per-file ingest status log showing success, OCR-flagged, or skipped status for each processed file
+- **FR25:** Developer can inspect and manually correct per-file dedup entries in the metadata store
+- **FR34:** System prevents concurrent ingest runs and surfaces a clear error if re-triggered while a run is in progress
+- **FR26:** *(Growth)* Developer can trigger an incremental sync that processes only new or modified files since the last sync
+
+### Configuration & Setup
+
+- **FR27:** Developer can install and run the full system from a GitHub clone in under 30 minutes using documented setup steps
+- **FR28:** Developer can configure Drive credentials, embedding model, and LLM model via environment variables or a config file
+- **FR29:** Developer can run the ground-truth test suite to validate retrieval quality against known query/answer pairs
+
+## Non-Functional Requirements
+
+### Performance
+
+- **NFR-P1:** Time to first token ≤ 4s on Mac M1 hardware for typical queries (≤ 500 chars, corpus ≤ 60K chunks)
+- **NFR-P2:** Streaming response begins within the 4s window; total response time is model-dependent and communicated via visible progress
+- **NFR-P3:** Full corpus ingest (3,000 files) completes within a single overnight run without manual intervention
+- **NFR-P4:** The system is optimised for single concurrent user; no multi-user throughput requirement
+
+### Reliability
+
+- **NFR-R1:** Ingest is idempotent — re-running on unchanged files produces no duplicate chunks or metadata entries
+- **NFR-R2:** The SQLite metadata store is the source of truth; the vector index must be fully reconstructible from it without re-syncing from Drive
+- **NFR-R3:** System detects and reports vector store inconsistency at startup rather than serving silently incorrect results
+- **NFR-R4:** A failed or interrupted ingest run does not corrupt the existing index; partial results are isolated or rolled back
+
+### Integration
+
+- **NFR-I1:** Drive API sync retries with exponential backoff on rate limit or transient errors; sync progress is resumable on interruption
+- **NFR-I2:** Ollama requests time out after a configurable duration (default: 60s) with a clear user-facing error rather than hanging indefinitely
+- **NFR-I3:** Embedding model is downloaded automatically on first run and cached locally for all subsequent offline use
+
+### Security
+
+- **NFR-S1:** Drive API credentials are stored in a local `.env` file excluded from version control via `.gitignore`; the repository contains no secrets
+- **NFR-S2:** All corpus data and embeddings remain local; no outbound network calls occur except Drive API sync and model downloads
+- **NFR-S3:** The web UI requires no authentication — it is explicitly scoped to a private local network and is not designed as a security boundary
