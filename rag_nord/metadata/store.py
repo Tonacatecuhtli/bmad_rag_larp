@@ -1,0 +1,148 @@
+"""SQLite metadata store — sole owner of data/metadata.db.
+
+All other modules must use the public functions in this module.
+No other module may import sqlite3 or hold a DB connection directly.
+"""
+import contextlib
+import sqlite3
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+
+# ── DB path ───────────────────────────────────────────────────────────────────
+
+DB_PATH = Path("data/metadata.db")
+
+
+def _ensure_data_dir() -> Path:
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    return DB_PATH
+
+
+# ── Connection context manager ────────────────────────────────────────────────
+
+@contextlib.contextmanager
+def _get_connection():
+    """Context-managed SQLite connection: commits on success, rolls back on error."""
+    conn = sqlite3.connect(_ensure_data_dir())
+    conn.row_factory = sqlite3.Row
+    # Enforce foreign key constraints
+    conn.execute("PRAGMA foreign_keys = ON")
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+# ── Schema ────────────────────────────────────────────────────────────────────
+
+def init_db() -> None:
+    """Create tables if they don't exist. Idempotent — safe to call multiple times."""
+    with _get_connection() as conn:
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS files (
+                source_file_id   TEXT PRIMARY KEY,
+                filename         TEXT NOT NULL,
+                mime_type        TEXT NOT NULL,
+                modified_time    TEXT NOT NULL,
+                folder_path      TEXT NOT NULL,
+                web_view_link    TEXT NOT NULL,
+                format_priority  INTEGER NOT NULL DEFAULT 3,
+                suppressed       INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS chunks (
+                chunk_id          TEXT PRIMARY KEY,
+                source_file_id    TEXT NOT NULL,
+                filename          TEXT NOT NULL,
+                web_view_link     TEXT NOT NULL,
+                page_number       INTEGER,
+                chunk_index       INTEGER NOT NULL,
+                token_count       INTEGER NOT NULL,
+                content_hash      TEXT NOT NULL,
+                ingest_timestamp  TEXT NOT NULL,
+                UNIQUE (source_file_id, chunk_index),
+                FOREIGN KEY (source_file_id) REFERENCES files(source_file_id)
+            );
+        """)
+
+
+# ── Data records ──────────────────────────────────────────────────────────────
+
+@dataclass
+class FileRecord:
+    source_file_id: str    # Drive's stable file ID (PK) — survives renames
+    filename: str          # Current filename (updated on rename)
+    mime_type: str         # e.g. "application/pdf"
+    modified_time: str     # ISO 8601 string from Drive API
+    folder_path: str       # Human-readable path, e.g. "Regelwerk/Kapitel 1"
+    web_view_link: str     # Drive URL used in citations
+    format_priority: int   # 1=Google Doc, 2=DOCX, 3=PDF — used by dedup
+    suppressed: int        # 0=active, 1=suppressed by dedup (lower priority dup)
+
+
+@dataclass
+class ChunkRecord:
+    chunk_id: str              # Unique ID, e.g. f"{source_file_id}_{chunk_index:04d}"
+    source_file_id: str        # FK → files.source_file_id
+    filename: str              # Denormalized for fast citation display
+    web_view_link: str         # Denormalized for citations
+    page_number: Optional[int] # None for Google Docs (no page concept)
+    chunk_index: int           # 0-based index within the file
+    token_count: int           # Token count of this chunk
+    content_hash: str          # SHA-256 of raw chunk text (for dedup)
+    ingest_timestamp: str      # ISO 8601 UTC string
+
+
+# ── Public API ────────────────────────────────────────────────────────────────
+
+def upsert_file(record: FileRecord) -> None:
+    """Insert or replace a file metadata record keyed on source_file_id."""
+    with _get_connection() as conn:
+        conn.execute(
+            """INSERT OR REPLACE INTO files
+               (source_file_id, filename, mime_type, modified_time,
+                folder_path, web_view_link, format_priority, suppressed)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                record.source_file_id,
+                record.filename,
+                record.mime_type,
+                record.modified_time,
+                record.folder_path,
+                record.web_view_link,
+                record.format_priority,
+                record.suppressed,
+            ),
+        )
+
+
+def upsert_chunk(chunk: ChunkRecord) -> None:
+    """Insert or replace a chunk record keyed on (source_file_id, chunk_index)."""
+    with _get_connection() as conn:
+        conn.execute(
+            """INSERT OR REPLACE INTO chunks
+               (chunk_id, source_file_id, filename, web_view_link,
+                page_number, chunk_index, token_count, content_hash, ingest_timestamp)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                chunk.chunk_id,
+                chunk.source_file_id,
+                chunk.filename,
+                chunk.web_view_link,
+                chunk.page_number,
+                chunk.chunk_index,
+                chunk.token_count,
+                chunk.content_hash,
+                chunk.ingest_timestamp,
+            ),
+        )
+
+
+# ── Module-level init — schema guaranteed on first import ─────────────────────
+init_db()

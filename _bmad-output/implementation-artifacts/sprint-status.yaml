@@ -51,8 +51,8 @@ development_status:
   epic-1-retrospective: optional
 
   # ── Epic 2: Corpus Ingestion Pipeline ─────────────────────────────────────
-  epic-2: backlog
-  2-0-sqlite-schema-and-metadata-store-foundation: backlog
+  epic-2: in-progress
+  2-0-sqlite-schema-and-metadata-store-foundation: review
   2-1-drive-file-discovery-and-metadata-capture: backlog
   2-2-format-priority-and-content-deduplication: backlog
   2-3-text-extraction-pdf-docx-google-docs-and-german-ocr: backlog
