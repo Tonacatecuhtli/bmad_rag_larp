@@ -52,7 +52,7 @@ cp .env.example .env
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `DRIVE_FOLDER_ID` | ✅ | — | Google Drive folder ID (from URL: `.../folders/<ID>`) |
+| `DRIVE_FOLDER_ID` | ✅ | — | Google Drive folder ID (from URL: `.../folders/<ID>`). ⚠️ Changing this requires re-running the full pipeline: `drive_sync.py → convert_and_chunk.py → embed_index.py` |
 | `DRIVE_CREDENTIALS_FILE` | ✅ | — | Path to OAuth2 credentials JSON from Google Cloud Console |
 | `OLLAMA_MODEL` | | `gemma4:26b` | Ollama model name — pull first: `ollama pull gemma4:26b` |
 | `OLLAMA_REQUEST_TIMEOUT` | | `60` | Request timeout in seconds (cold start can take 30–90s) |

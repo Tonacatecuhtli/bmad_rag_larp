@@ -32,7 +32,8 @@ def _reload_settings(monkeypatch, extra_env=None):
 
 
 class TestMissingRequiredVars:
-    def test_missing_drive_folder_id_raises(self, monkeypatch):
+    def test_missing_drive_folder_id_raises(self, monkeypatch, tmp_path):
+        monkeypatch.chdir(tmp_path)  # no .env file → pydantic can't fall back to file
         monkeypatch.delenv("DRIVE_FOLDER_ID", raising=False)
         monkeypatch.setenv("DRIVE_CREDENTIALS_FILE", "credentials.json")
         for mod_name in list(sys.modules.keys()):
@@ -41,7 +42,8 @@ class TestMissingRequiredVars:
         with pytest.raises((ValidationError, SystemExit)):
             import config.settings  # noqa: F401
 
-    def test_missing_drive_credentials_file_raises(self, monkeypatch):
+    def test_missing_drive_credentials_file_raises(self, monkeypatch, tmp_path):
+        monkeypatch.chdir(tmp_path)  # no .env file → pydantic can't fall back to file
         monkeypatch.setenv("DRIVE_FOLDER_ID", "test-folder-id")
         monkeypatch.delenv("DRIVE_CREDENTIALS_FILE", raising=False)
         for mod_name in list(sys.modules.keys()):
