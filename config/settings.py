@@ -1,0 +1,68 @@
+"""Single config source for the entire project.
+
+All modules must import config via:
+    from config.settings import settings
+
+Never use os.environ.get() directly anywhere else in the codebase.
+"""
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+    )
+
+    # ── Required (no default — must be set in .env) ───────────────────────────
+    DRIVE_FOLDER_ID: str
+    DRIVE_CREDENTIALS_FILE: str
+
+    # ── LLM (Ollama) ─────────────────────────────────────────────────────────
+    OLLAMA_MODEL: str = "gemma4:26b"
+    # gemma4:26b cold start can take 30–90s; default httpx timeout is 5s — must override
+    OLLAMA_REQUEST_TIMEOUT: int = 60
+
+    # ── Embeddings ───────────────────────────────────────────────────────────
+    EMBEDDING_MODEL: str = "intfloat/multilingual-e5-large"
+
+    # ── Retrieval ────────────────────────────────────────────────────────────
+    RETRIEVAL_TOP_K: int = 10
+    PROMPT_TEMPLATE_PATH: str = "config/prompts/default.jinja2"
+
+    # ── Vector Store ─────────────────────────────────────────────────────────
+    # Must be cosine — L2 on normalized e5-large vectors produces wrong ranking silently
+    CHROMA_DISTANCE_FN: str = "cosine"
+    CHROMA_COLLECTION_NAME: str = "rag_nord"
+
+    # ── OCR ──────────────────────────────────────────────────────────────────
+    TESSERACT_LANG: str = "deu"
+
+    @model_validator(mode="after")
+    def validate_tesseract_language(self) -> "Settings":
+        """Verify the configured Tesseract language pack is installed.
+
+        Tesseract silently falls back to English if the language pack is missing,
+        producing garbage OCR output with no error. Fail fast at startup instead.
+        """
+        import pytesseract
+        from pytesseract import TesseractNotFoundError
+
+        try:
+            available = pytesseract.get_languages(config="")
+        except TesseractNotFoundError:
+            raise ValueError(
+                "Tesseract OCR binary not found. "
+                "Run: brew install tesseract tesseract-lang"
+            )
+        if self.TESSERACT_LANG not in available:
+            raise ValueError(
+                f"Tesseract language '{self.TESSERACT_LANG}' is not installed. "
+                f"Run: brew install tesseract tesseract-lang\n"
+                f"Available languages: {available}"
+            )
+        return self
+
+
+settings = Settings()

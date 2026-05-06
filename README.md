@@ -43,9 +43,27 @@ streamlit run ui/app.py
 
 ## Configuration Reference
 
-> ⚙️ Full configuration reference added in Story 1.2.
+Copy `.env.example` to `.env` and fill in the required values:
 
-See `.env.example` for all available environment variables and their defaults.
+```bash
+cp .env.example .env
+# Edit .env — at minimum set DRIVE_FOLDER_ID and DRIVE_CREDENTIALS_FILE
+```
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `DRIVE_FOLDER_ID` | ✅ | — | Google Drive folder ID (from URL: `.../folders/<ID>`) |
+| `DRIVE_CREDENTIALS_FILE` | ✅ | — | Path to OAuth2 credentials JSON from Google Cloud Console |
+| `OLLAMA_MODEL` | | `gemma4:26b` | Ollama model name — pull first: `ollama pull gemma4:26b` |
+| `OLLAMA_REQUEST_TIMEOUT` | | `60` | Request timeout in seconds (cold start can take 30–90s) |
+| `EMBEDDING_MODEL` | | `intfloat/multilingual-e5-large` | sentence-transformers model (auto-downloaded on first run) |
+| `RETRIEVAL_TOP_K` | | `10` | Number of top-K chunks to retrieve per query |
+| `PROMPT_TEMPLATE_PATH` | | `config/prompts/default.jinja2` | Path to Jinja2 prompt template |
+| `CHROMA_DISTANCE_FN` | | `cosine` | Chroma HNSW distance function — must be `cosine` |
+| `CHROMA_COLLECTION_NAME` | | `rag_nord` | Chroma collection name |
+| `TESSERACT_LANG` | | `deu` | Tesseract OCR language code |
+
+> **Note:** All config is validated at process startup via Pydantic. Missing required variables raise an actionable error before any pipeline logic runs.
 
 ## Development
 
