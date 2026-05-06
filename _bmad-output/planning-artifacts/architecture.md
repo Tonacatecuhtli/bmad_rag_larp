@@ -1,5 +1,5 @@
 ---
-stepsCompleted: [1, 2, 3, 4, 5, 6]
+stepsCompleted: [1, 2, 3, 4, 5, 6, 7, 8]
 inputDocuments:
   - _bmad-output/planning-artifacts/prd.md
   - _bmad-output/planning-artifacts/rag_nord_product_brief.md
@@ -7,6 +7,9 @@ workflowType: 'architecture'
 project_name: 'bmad_rag_larp'
 user_name: 'Max'
 date: '2026-05-05'
+lastStep: 8
+status: 'complete'
+completedAt: '2026-05-06'
 ---
 
 # Architecture Decision Document
@@ -538,3 +541,138 @@ Streamlit ui/app.py (German query text)
   → Streamlit renders streaming tokens + citation cards with Drive links
 ```
 
+
+## Architecture Validation Results
+
+### Coherence Validation ✅
+
+**Decision Compatibility:**
+All technology choices are mutually compatible. Python 3.11+, FastAPI, Pydantic v2 BaseSettings, sentence-transformers (e5-large), Chroma embedded, structlog, and google-api-python-client form a coherent stack with no version conflicts. Ollama's HTTP streaming integrates naturally with FastAPI async SSE. Chroma embedded mode aligns with the single-process offline pipeline model.
+
+**Pattern Consistency:**
+Naming conventions (snake_case / UPPER_SNAKE_CASE / kebab-case) are consistently applied across all code domains. The encoder prefix boundary, settings-only config access, and structured-logging patterns are mutually reinforcing and free of contradiction.
+
+**Structure Alignment:**
+Import direction is strictly one-way (scripts → rag_nord; ui → api via HTTP only). Data ownership boundaries are clean: store.py owns SQLite, chroma.py owns the vector index, settings.py owns .env. Offline/online process separation enforces the memory ceiling constraint (Decision 8 / Constraint 8).
+
+### Requirements Coverage Validation ✅
+
+**Functional Requirements Coverage:**
+
+| FR Category | FRs | Architectural Support |
+|---|---|---|
+| Document Ingestion | FR1–FR4 | `ingestion/drive.py`, `ingestion/dedup.py`, `scripts/drive_sync.py` |
+| Text Extraction & Processing | FR5–FR11 | `ingestion/extractor.py`, `ingestion/chunker.py`, `metadata/store.py` |
+| Indexing & Embeddings | FR12–FR14 | `embeddings/encoder.py`, `index/chroma.py`, `scripts/embed_index.py` |
+| Query & Retrieval | FR15–FR23 | `query/retriever.py`, `query/generator.py`, `api/app.py` |
+| Citation & Presentation | FR24–FR29 | `ui/app.py`, SSE citation events |
+| Reliability & Error Handling | FR31–FR32 | `config/settings.py` startup validators, error SSE events |
+| Corpus Management | FR33–FR36 | structlog throughout, `metadata/store.py`, Makefile concurrency |
+| Configuration & Setup | FR37–FR39 | `requirements.txt`, `settings.py`, `scripts/eval_retrieval.py` |
+
+Note: FR30 is intentionally absent from the PRD (deleted during requirements refinement); no gap.
+
+**Non-Functional Requirements Coverage:**
+- **Performance (NFR-P1–P3):** gemma4:26b (~18GB, fast MoE inference), explicit `OLLAMA_REQUEST_TIMEOUT`, Chroma cosine retrieval, single-user constraint all addressed.
+- **Reliability (NFR-R1–R3):** Idempotent upserts keyed on source_file_id, SQLite as rollback anchor, Pydantic startup validation enforced.
+- **Integration (NFR-I1–I3):** Drive backoff resolved (see Gap 2 below), Ollama timeout in settings, sentence-transformers offline cache.
+- **Security (NFR-S1–S3):** `.env`/gitignored credentials, fully local execution, no auth boundary needed.
+
+### Implementation Readiness Validation ✅
+
+**Decision Completeness:**
+All 8 explicit decisions include rationale and FR/NFR impact tracing. The 9 architecture constraints are phrased as enforceable rules with CORRECT/FORBIDDEN code examples. Deferred decisions document their rationale, preventing agents from re-litigating them during implementation.
+
+**Structure Completeness:**
+Complete directory tree with FR annotations per file. Requirements-to-structure mapping table covers all FR categories. All `__init__.py` files shown. Data flow diagrams cover both ingest and query paths.
+
+**Pattern Completeness:**
+Error handling covers all four paths (startup, ingest, query, timeout). SSE event schema is fully typed with four event types. Enforcement summary provides a clear anti-pattern checklist for AI agents.
+
+### Gap Analysis Results
+
+**Important Gaps (resolved below — incorporate into first implementation story):**
+
+**Gap 1 — FR35 Concurrency lock mechanism**
+The architecture asserts "single ingest process at a time" but did not define the runtime enforcement mechanism. Resolution:
+- Lock file path: `data/.ingest.lock`
+- Acquire at start of `scripts/drive_sync.py`; release on completion or exception
+- `scripts/convert_and_chunk.py` and `scripts/embed_index.py` also check for lock presence before running
+- Use Python `fcntl.flock` (Unix) or a simple pid-file pattern
+- If lock exists: print actionable error and exit code 1
+
+**Gap 2 — NFR-I1 Drive exponential backoff library**
+The constraint table flagged backoff as required at 3K+ files but no library was prescribed. Resolution: use `google.api_core.retry.Retry` (already a transitive dependency of google-api-python-client — zero additional deps). Wrap all Drive API calls in `drive.py` with `Retry(predicate=retry.if_transient_error, deadline=300.0)`.
+
+**Nice-to-Have Gaps:**
+
+**Gap 3 — Makefile target bodies implied, not stated**
+`make ingest` = `drive_sync.py → convert_and_chunk.py → embed_index.py` (sequential, exit-on-failure). `make serve` = `uvicorn rag_nord.api.app:app --host 0.0.0.0 --port 8000`.
+
+**Gap 4 — `.gitignore` minimum entries not specified**
+Required entries: `data/`, `.env`, `__pycache__/`, `.venv/`, `*.pyc`. Prevents accidental credential or vector-index commits.
+
+### Validation Issues Addressed
+
+No critical issues found. The two important gaps (FR35 lock mechanism, NFR-I1 backoff library) are resolved above with specific implementation guidance ready to be incorporated into Story 1 (project scaffold).
+
+### Architecture Completeness Checklist
+
+**Requirements Analysis**
+- [x] Project context thoroughly analyzed
+- [x] Scale and complexity assessed
+- [x] Technical constraints identified
+- [x] Cross-cutting concerns mapped
+
+**Architectural Decisions**
+- [x] Critical decisions documented with versions
+- [x] Technology stack fully specified
+- [x] Integration patterns defined
+- [x] Performance considerations addressed
+
+**Implementation Patterns**
+- [x] Naming conventions established
+- [x] Structure patterns defined
+- [x] Communication patterns specified
+- [x] Process patterns documented
+
+**Project Structure**
+- [x] Complete directory structure defined
+- [x] Component boundaries established
+- [x] Integration points mapped
+- [x] Requirements to structure mapping complete
+
+### Architecture Readiness Assessment
+
+**Overall Status:** READY FOR IMPLEMENTATION
+
+**Confidence Level:** High — all 16 checklist items confirmed; no critical gaps; two important gaps resolved with specific guidance above.
+
+**Key Strengths:**
+- Exceptionally precise encoder prefix boundary (Constraint 1) prevents the most common embedding quality bug
+- Citation provenance chain explicitly traced end-to-end — the most critical correctness requirement
+- Startup validation via Pydantic catches missing deps/credentials before the first query
+- Deferred decisions documented with rationale, preventing scope creep during implementation
+- Corpus-agnostic reusability pattern supports future LARP corpora without rework
+
+**Areas for Future Enhancement:**
+- Cross-encoder reranker (top-20 → top-5) for precision gain on invented vocabulary
+- SQLite FTS5 trigram fuzzy search for spelling variants (Gawan/Gavan)
+- Incremental Drive sync (delta only) once sync cadence increases
+- Hybrid BM25 + semantic search for stronger exact-match recall
+
+### Implementation Handoff
+
+**AI Agent Guidelines:**
+- Follow all architectural decisions exactly as documented
+- Use implementation patterns consistently across all components
+- Respect project structure and data ownership boundaries
+- Refer to this document for all architectural questions — do not infer undocumented decisions
+
+**First Implementation Priority:**
+```bash
+mkdir rag_nord && cd rag_nord
+python3 -m venv .venv && source .venv/bin/activate
+# Implement config/settings.py first — everything depends on it
+```
+Story 1: Project scaffold + `config/settings.py` with all env vars, validators (including Tesseract `deu` check), startup validation, and lock file mechanism.
