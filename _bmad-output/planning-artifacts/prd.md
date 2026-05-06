@@ -317,7 +317,7 @@ Rag Nord is a single-page web application serving a small, known user group on d
 ### Document Ingestion
 
 - **FR1:** Developer can sync all files from a Google Drive folder tree, including all nested subfolders recursively
-- **FR2:** System ignores unsupported file types (Excel, Google Sheets) during sync
+- **FR2:** System processes only supported file types (Google Docs, DOCX, PDF) during sync; all other file types are silently skipped
 - **FR3:** System captures Drive metadata for each synced file (fileId, filename, mimeType, modifiedTime, folder path, webViewLink)
 - **FR4:** System resolves format conflicts for the same logical document by applying format priority: Google Doc > DOCX > PDF
 
