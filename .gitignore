@@ -5,6 +5,7 @@ _bmad/config.user.toml
 __pycache__/
 *.py[cod]
 *.pyo
+*.pyd
 .venv/
 venv/
 env/
@@ -19,6 +20,12 @@ build/
 .env*
 credentials.json
 token.json
+
+# Project data (corpus files, vector index, SQLite DB — never commit)
+data/corpus/
+data/chroma/
+data/metadata.db
+data/.ingest.lock
 
 # macOS
 .DS_Store
