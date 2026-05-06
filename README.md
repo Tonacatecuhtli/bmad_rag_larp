@@ -71,3 +71,44 @@ cp .env.example .env
 make test   # run test suite
 make eval   # run ground-truth retrieval evaluation
 ```
+
+## Corpus Management
+
+### Inspecting & correcting the metadata store
+
+The SQLite metadata store lives at `data/metadata.db`. You can query or correct it directly:
+
+```bash
+# List all ingested files with their chunk counts
+sqlite3 data/metadata.db "SELECT filename, COUNT(*) as chunks FROM chunks GROUP BY filename ORDER BY chunks DESC"
+
+# Find all OCR-flagged files
+sqlite3 data/metadata.db "SELECT DISTINCT filename FROM chunks WHERE ocr_flagged = 1"
+
+# Find chunks by content hash (useful for dedup debugging)
+sqlite3 data/metadata.db "SELECT filename, chunk_index FROM chunks WHERE content_hash = 'HASH'"
+
+# Force re-ingest of a specific file (delete its chunks, then re-run convert_and_chunk.py)
+sqlite3 data/metadata.db "DELETE FROM chunks WHERE source_file_id = 'YOUR_FILE_ID'"
+```
+
+### Filtering ingest log output
+
+Ingest scripts emit structured JSON logs. Filter by `status` field:
+
+```bash
+# Show only OCR-flagged files from a run
+python scripts/convert_and_chunk.py 2>&1 | grep '"status": "ocr_flagged"'
+
+# Show only errors
+python scripts/convert_and_chunk.py 2>&1 | grep '"status": "error"'
+```
+
+### Concurrency lock
+
+Only one ingest script can run at a time. The lock file is at `data/.ingest.lock`.
+If a run is aborted and leaves a stale lock:
+
+```bash
+rm data/.ingest.lock
+```

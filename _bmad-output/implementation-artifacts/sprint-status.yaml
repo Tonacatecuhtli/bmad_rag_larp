@@ -57,7 +57,7 @@ development_status:
   2-2-format-priority-and-content-deduplication: review
   2-3-text-extraction-pdf-docx-google-docs-and-german-ocr: review
   2-4-semantic-chunking-and-sqlite-chunk-store: review
-  2-5-ingest-observability-and-concurrency-protection: backlog
+  2-5-ingest-observability-and-concurrency-protection: review
   epic-2-retrospective: optional
 
   # ── Epic 3: Embedding & Vector Index ──────────────────────────────────────
