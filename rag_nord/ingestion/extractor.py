@@ -6,7 +6,6 @@ Never modifies SQLite — callers are responsible for persistence.
 from __future__ import annotations
 
 import hashlib
-import io
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -15,10 +14,10 @@ import docx
 import fitz  # PyMuPDF
 import pytesseract
 import structlog
-from googleapiclient.http import MediaIoBaseDownload
 from PIL import Image
 
 from config.settings import settings
+from rag_nord.ingestion import drive as _drive
 from rag_nord.metadata.store import FileRecord
 
 log = structlog.get_logger()
@@ -65,26 +64,27 @@ def _ocr_lang() -> str:
     return lang
 
 
-def _ocr_confidence(img: Image.Image) -> float:
-    """Return mean word confidence (0–100) for an image via Tesseract."""
-    data = pytesseract.image_to_data(
-        img, lang=_ocr_lang(), output_type=pytesseract.Output.DICT
-    )
-    confs = [c for c in data["conf"] if c != -1]
-    return sum(confs) / len(confs) if confs else 0.0
-
-
 def _extract_page_text(fitz_page) -> PageText:
-    """Extract text from a single fitz page; OCR fallback if text layer is thin."""
+    """Extract text from a single fitz page; OCR fallback if text layer is thin.
+
+    Uses a single image_to_data call to obtain both word text and confidence,
+    avoiding the double Tesseract pass that image_to_string + image_to_data would cause.
+    """
     text = fitz_page.get_text().strip()
     if len(text) >= TEXT_LAYER_MIN_CHARS:
         return PageText(page_number=fitz_page.number + 1, text=text, ocr_used=False)
 
-    # Scanned page — convert to PIL image and run Tesseract
+    # Scanned page — convert to PIL image and run Tesseract once
     pixmap = fitz_page.get_pixmap()
     img = Image.frombytes("RGB", [pixmap.width, pixmap.height], pixmap.samples)
-    ocr_text = pytesseract.image_to_string(img, lang=_ocr_lang())
-    confidence = _ocr_confidence(img)
+    data = pytesseract.image_to_data(img, lang=_ocr_lang(), output_type=pytesseract.Output.DICT)
+    word_conf_pairs = [
+        (w, c) for w, c in zip(data["text"], data["conf"])
+        if c != -1 and str(w).strip()
+    ]
+    ocr_text = " ".join(w for w, _ in word_conf_pairs)
+    confs = [c for _, c in word_conf_pairs]
+    confidence = sum(confs) / len(confs) if confs else 0.0
     return PageText(
         page_number=fitz_page.number + 1,
         text=ocr_text,
@@ -113,23 +113,13 @@ def _extract_docx(path: Path) -> list[PageText]:
 
 
 def _download_binary(service, file_id: str, dest_path: Path) -> None:
-    """Stream a binary file from Drive to dest_path via MediaIoBaseDownload."""
-    request = service.files().get_media(fileId=file_id)
-    fh = io.BytesIO()
-    downloader = MediaIoBaseDownload(fh, request)
-    done = False
-    while not done:
-        _, done = downloader.next_chunk()
-    dest_path.parent.mkdir(parents=True, exist_ok=True)
-    dest_path.write_bytes(fh.getvalue())
+    """Delegate binary download to drive module (sole Drive API owner)."""
+    _drive.download_binary(service, file_id, dest_path)
 
 
 def _export_google_doc(service, file_id: str) -> list[PageText]:
-    """Export a Google Doc as plain text; page_number is None."""
-    content = service.files().export(
-        fileId=file_id, mimeType="text/plain"
-    ).execute()
-    text = content.decode("utf-8") if isinstance(content, bytes) else content
+    """Delegate Google Doc export to drive module (sole Drive API owner)."""
+    text = _drive.export_google_doc(service, file_id)
     return [PageText(page_number=None, text=text)]
 
 

@@ -91,14 +91,16 @@ class TestExtractPageText:
         assert result.ocr_used is False
         assert result.text == "A" * 25
         assert result.page_number == 1
-        mock_tess.image_to_string.assert_not_called()
+        mock_tess.image_to_data.assert_not_called()
 
     def test_sparse_text_triggers_ocr(self):
         import rag_nord.ingestion.extractor as mod
         page = _make_fitz_page(text="Hi", page_number=1)  # < 20 chars
         mock_tess = MagicMock()
-        mock_tess.image_to_string.return_value = "Guten Tag"
-        mock_tess.image_to_data.return_value = {"conf": [80, 85, 90]}
+        mock_tess.image_to_data.return_value = {
+            "text": ["Guten", "Tag", ""],
+            "conf": [80, 85, -1],
+        }
         mock_tess.Output = MagicMock()
         mock_tess.Output.DICT = "dict"
         with patch.object(mod, "settings", _mock_settings()), \
@@ -109,14 +111,16 @@ class TestExtractPageText:
         assert result.ocr_used is True
         assert result.text == "Guten Tag"
         assert result.page_number == 2  # 1-indexed
-        mock_tess.image_to_string.assert_called_once()
+        mock_tess.image_to_data.assert_called_once()
 
     def test_ocr_page_stores_confidence(self):
         import rag_nord.ingestion.extractor as mod
         page = _make_fitz_page(text="", page_number=0)  # empty → OCR
         mock_tess = MagicMock()
-        mock_tess.image_to_string.return_value = "text"
-        mock_tess.image_to_data.return_value = {"conf": [40, 50, -1]}
+        mock_tess.image_to_data.return_value = {
+            "text": ["word1", "word2", ""],
+            "conf": [40, 50, -1],
+        }
         mock_tess.Output = MagicMock()
         mock_tess.Output.DICT = "dict"
         with patch.object(mod, "settings", _mock_settings()), \
@@ -134,14 +138,16 @@ class TestExtractPageText:
              patch.object(mod, "Image"):
             result = mod._extract_page_text(page)
         assert result.ocr_used is False
-        mock_tess.image_to_string.assert_not_called()
+        mock_tess.image_to_data.assert_not_called()
 
     def test_text_layer_boundary_19_chars_triggers_ocr(self):
         import rag_nord.ingestion.extractor as mod
         page = _make_fitz_page(text="X" * 19, page_number=0)
         mock_tess = MagicMock()
-        mock_tess.image_to_string.return_value = "ocr text here"
-        mock_tess.image_to_data.return_value = {"conf": [70]}
+        mock_tess.image_to_data.return_value = {
+            "text": ["ocr", "text", "here"],
+            "conf": [70, 70, 70],
+        }
         mock_tess.Output = MagicMock()
         mock_tess.Output.DICT = "dict"
         with patch.object(mod, "settings", _mock_settings()), \
@@ -182,32 +188,6 @@ class TestExtractDocx:
             result = mod._extract_docx(Path("empty.docx"))
         assert len(result) == 1
         assert result[0].text == ""
-
-
-# ── _export_google_doc ────────────────────────────────────────────────────────
-
-class TestExportGoogleDoc:
-    def test_exports_bytes_and_decodes_utf8(self):
-        import rag_nord.ingestion.extractor as mod
-        service = MagicMock()
-        service.files.return_value.export.return_value.execute.return_value = (
-            "Regelwerk Text".encode("utf-8")
-        )
-        result = mod._export_google_doc(service, "doc-001")
-        assert len(result) == 1
-        assert result[0].page_number is None
-        assert result[0].text == "Regelwerk Text"
-        assert result[0].ocr_used is False
-        service.files.return_value.export.assert_called_once_with(
-            fileId="doc-001", mimeType="text/plain"
-        )
-
-    def test_exports_str_directly(self):
-        import rag_nord.ingestion.extractor as mod
-        service = MagicMock()
-        service.files.return_value.export.return_value.execute.return_value = "raw str"
-        result = mod._export_google_doc(service, "doc-002")
-        assert result[0].text == "raw str"
 
 
 # ── extract_file ──────────────────────────────────────────────────────────────

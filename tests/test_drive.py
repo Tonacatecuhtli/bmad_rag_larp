@@ -309,3 +309,116 @@ class TestSyncDrive:
         count = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
         conn.close()
         assert count == 1, "Idempotent upsert must not create duplicate rows"
+
+
+# ── download_binary tests ─────────────────────────────────────────────────────
+
+class TestDownloadBinary:
+    def test_writes_bytes_to_dest_path(self, tmp_path):
+        from rag_nord.ingestion import drive as drive_mod
+        from unittest.mock import MagicMock, patch
+
+        service = MagicMock()
+        dest = tmp_path / "corpus" / "file-001.pdf"
+
+        fake_bytes = b"fake pdf content"
+        mock_downloader = MagicMock()
+        mock_downloader.next_chunk.return_value = (None, True)
+
+        def fake_frombytes(fh, req):
+            fh.write(fake_bytes)
+            return mock_downloader
+
+        with patch.object(drive_mod, "MediaIoBaseDownload", side_effect=fake_frombytes), \
+             patch.object(drive_mod, "_RETRY", lambda fn: fn):
+            service.files.return_value.get_media.return_value = MagicMock()
+            drive_mod.download_binary(service, "file-001", dest)
+
+        assert dest.exists()
+        assert dest.read_bytes() == fake_bytes
+
+    def test_creates_parent_directories(self, tmp_path):
+        from rag_nord.ingestion import drive as drive_mod
+        from unittest.mock import MagicMock, patch
+
+        service = MagicMock()
+        dest = tmp_path / "deep" / "nested" / "file.pdf"
+        assert not dest.parent.exists()
+
+        mock_downloader = MagicMock()
+        mock_downloader.next_chunk.return_value = (None, True)
+
+        def fake_frombytes(fh, req):
+            fh.write(b"data")
+            return mock_downloader
+
+        with patch.object(drive_mod, "MediaIoBaseDownload", side_effect=fake_frombytes), \
+             patch.object(drive_mod, "_RETRY", lambda fn: fn):
+            drive_mod.download_binary(service, "fid", dest)
+
+        assert dest.parent.exists()
+        assert dest.exists()
+
+    def test_calls_get_media_with_file_id(self, tmp_path):
+        from rag_nord.ingestion import drive as drive_mod
+        from unittest.mock import MagicMock, patch
+
+        service = MagicMock()
+        dest = tmp_path / "file.pdf"
+
+        mock_downloader = MagicMock()
+        mock_downloader.next_chunk.return_value = (None, True)
+
+        def fake_frombytes(fh, req):
+            fh.write(b"x")
+            return mock_downloader
+
+        with patch.object(drive_mod, "MediaIoBaseDownload", side_effect=fake_frombytes), \
+             patch.object(drive_mod, "_RETRY", lambda fn: fn):
+            drive_mod.download_binary(service, "abc-999", dest)
+
+        service.files.return_value.get_media.assert_called_once_with(fileId="abc-999")
+
+
+# ── export_google_doc tests ───────────────────────────────────────────────────
+
+class TestExportGoogleDoc:
+    def test_decodes_bytes_response(self):
+        from rag_nord.ingestion import drive as drive_mod
+        from unittest.mock import MagicMock, patch
+
+        service = MagicMock()
+        service.files.return_value.export.return_value.execute.return_value = (
+            "Regelwerk Text".encode("utf-8")
+        )
+        with patch.object(drive_mod, "_RETRY", lambda fn: fn):
+            result = drive_mod.export_google_doc(service, "doc-001")
+
+        assert result == "Regelwerk Text"
+        service.files.return_value.export.assert_called_once_with(
+            fileId="doc-001", mimeType="text/plain"
+        )
+
+    def test_passes_through_str_response(self):
+        from rag_nord.ingestion import drive as drive_mod
+        from unittest.mock import MagicMock, patch
+
+        service = MagicMock()
+        service.files.return_value.export.return_value.execute.return_value = "raw str"
+        with patch.object(drive_mod, "_RETRY", lambda fn: fn):
+            result = drive_mod.export_google_doc(service, "doc-002")
+
+        assert result == "raw str"
+
+    def test_requests_plain_text_mime_type(self):
+        from rag_nord.ingestion import drive as drive_mod
+        from unittest.mock import MagicMock, patch
+
+        service = MagicMock()
+        service.files.return_value.export.return_value.execute.return_value = b"content"
+        with patch.object(drive_mod, "_RETRY", lambda fn: fn):
+            drive_mod.export_google_doc(service, "doc-003")
+
+        service.files.return_value.export.assert_called_once_with(
+            fileId="doc-003", mimeType="text/plain"
+        )

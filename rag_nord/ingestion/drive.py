@@ -3,7 +3,9 @@
 All other modules must call functions in this module. No other module may
 import googleapiclient or hold a Drive service reference directly.
 """
+import io
 import os
+from pathlib import Path
 from typing import Generator
 
 import structlog
@@ -12,6 +14,7 @@ from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
+from googleapiclient.http import MediaIoBaseDownload
 
 from config.settings import settings
 from rag_nord.metadata import store
@@ -142,3 +145,33 @@ def sync_drive(service) -> list[FileRecord]:
         )
     log.info("drive_sync.complete", total_files=len(records))
     return records
+
+
+def download_binary(service, file_id: str, dest_path: Path) -> None:
+    """Stream a binary file from Drive to dest_path with exponential backoff.
+
+    Retries the full download on transient errors (deadline 300s).
+    """
+    def _fetch() -> bytes:
+        request = service.files().get_media(fileId=file_id)
+        fh = io.BytesIO()
+        downloader = MediaIoBaseDownload(fh, request)
+        done = False
+        while not done:
+            _, done = downloader.next_chunk()
+        return fh.getvalue()
+
+    data = _RETRY(_fetch)()
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    dest_path.write_bytes(data)
+
+
+def export_google_doc(service, file_id: str) -> str:
+    """Export a Google Doc as plain text with exponential backoff.
+
+    Returns the decoded text content.
+    """
+    content = _RETRY(
+        service.files().export(fileId=file_id, mimeType="text/plain").execute
+    )()
+    return content.decode("utf-8") if isinstance(content, bytes) else content
