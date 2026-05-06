@@ -153,7 +153,7 @@ A developer can clone the repository, install dependencies, configure credential
 ### Epic 2: Corpus Ingestion Pipeline
 A developer can sync documents from Google Drive, extract and chunk text (including German OCR), deduplicate across formats and versions, and have all chunks tracked in SQLite — with a full per-file ingest log and concurrency protection.
 **FRs covered:** FR1, FR2, FR3, FR4, FR5, FR6, FR7, FR8, FR9, FR10, FR11, FR33, FR34, FR35
-**NFRs:** NFR-I1, NFR-R1, NFR-R4
+**NFRs:** NFR-I1, NFR-R1, NFR-R4, NFR-P3
 
 ### Epic 3: Embedding & Vector Index
 A developer can embed all chunked documents using the configured multilingual model and store vectors in a Chroma index — with the embedding model switchable via config and the index fully reconstructible from SQLite.
@@ -233,6 +233,32 @@ So that misconfiguration produces an actionable error before any pipeline or ser
 ## Epic 2: Corpus Ingestion Pipeline
 
 A developer can sync documents from Google Drive, extract and chunk text (including German OCR), deduplicate across formats and versions, and have all chunks tracked in SQLite — with a full per-file ingest log and concurrency protection.
+
+### Story 2.0: SQLite Schema & Metadata Store Foundation
+
+As a **developer**,
+I want `rag_nord/metadata/store.py` to exist with the full SQLite schema and upsert functions for both file records and chunk records,
+So that all subsequent ingestion stories can write to the database through a single, architecture-compliant module without touching SQLite directly.
+
+**Acceptance Criteria:**
+
+**Given** the project is set up (Epic 1 complete),
+**When** `store.py` is imported,
+**Then** it creates `data/metadata.db` (and the `data/` directory if absent) with the `files` table containing: `source_file_id` (PK), `filename`, `mime_type`, `modified_time`, `folder_path`, `web_view_link`, `format_priority`, `suppressed` (boolean); and the `chunks` table containing: `chunk_id` (PK), `source_file_id`, `filename`, `web_view_link`, `page_number`, `chunk_index`, `token_count`, `content_hash` (SHA-256), `ingest_timestamp`.
+
+**Given** a file record is upserted via `store.upsert_file(record)`,
+**When** the same `source_file_id` is upserted again with updated fields,
+**Then** the existing row is updated in place — no duplicate rows are created.
+
+**Given** a chunk record is upserted via `store.upsert_chunk(chunk)`,
+**When** the same `(source_file_id, chunk_index)` key is upserted again,
+**Then** the existing row is updated in place — no duplicate chunks are created (NFR-R1).
+
+**Given** any module in the project needs to read or write `data/metadata.db`,
+**When** it does so,
+**Then** it calls functions in `rag_nord/metadata/store.py` — no other module contains SQLite connection or cursor code.
+
+**And** `store.py` uses a context-managed connection that always commits or rolls back atomically — a failed upsert does not leave the database in a partially written state (NFR-R4).
 
 ### Story 2.1: Drive File Discovery & Metadata Capture
 
@@ -370,6 +396,8 @@ So that I can safely troubleshoot ingestion failures and maintain corpus integri
 
 **And** ingest log output (structlog JSON) can be filtered by `status` field (e.g., `grep '"status": "ocr_flagged"'`) to identify all flagged files from a single run.
 
+**And** a full ingest run against a corpus of 3,000 files completes within a single overnight run (≤ 8 hours) without requiring manual intervention — if any individual file fails, the run continues and logs the failure rather than aborting (NFR-P3).
+
 ## Epic 3: Embedding & Vector Index
 
 A developer can embed all chunked documents using the configured multilingual model and store vectors in a Chroma index — with the embedding model switchable via config and the index fully reconstructible from SQLite.
@@ -426,7 +454,7 @@ So that the vector index is populated and ready for semantic search, and can be 
 
 **And** `index/chroma.py` is the only module that reads or writes `data/chroma/` — no other module touches Chroma directly.
 
-**And** the README `Configuration Reference` section is completed with the full pipeline runbook:
+**And** the README `Configuration Reference` section is updated with the pipeline runbook entries for all index-affecting variables:
 
 | Config variable | Change requires |
 |---|---|
@@ -435,7 +463,6 @@ So that the vector index is populated and ready for semantic search, and can be 
 | `EMBEDDING_MODEL` | `embed_index.py` only (old vectors incompatible with new model's space) |
 | `CHROMA_COLLECTION_NAME` | `embed_index.py` only (new empty collection created) |
 | `CHROMA_DISTANCE_FN` | `embed_index.py` only |
-| `OLLAMA_MODEL`, `RETRIEVAL_TOP_K`, `PROMPT_TEMPLATE_PATH`, `OLLAMA_REQUEST_TIMEOUT` | Restart server only — no re-index *(to be filled in Epic 4)* |
 
 ## Epic 4: Query API & RAG Engine
 
@@ -521,7 +548,18 @@ So that the system serves queries reliably, never hangs on disconnect, and refus
 **When** all dependencies are healthy,
 **Then** `{"status": "ok", "ollama": true, "chroma": true, "embedding_model": "..."}` is returned.
 
-**And** the README `Configuration Reference` section is updated with server-restart vars: changing `OLLAMA_MODEL`, `RETRIEVAL_TOP_K`, `PROMPT_TEMPLATE_PATH`, or `OLLAMA_REQUEST_TIMEOUT` requires a server restart only — no re-index needed.
+**And** the README `Configuration Reference` section is completed with the full pipeline runbook, adding the server-restart-only entries to the table started in Story 3.2:
+
+| Config variable | Change requires |
+|---|---|
+| `DRIVE_FOLDER_ID` | Full pipeline: `drive_sync.py → convert_and_chunk.py → embed_index.py` |
+| `TESSERACT_LANG` | `convert_and_chunk.py → embed_index.py` |
+| `EMBEDDING_MODEL` | `embed_index.py` only (old vectors incompatible with new model's space) |
+| `CHROMA_COLLECTION_NAME` | `embed_index.py` only (new empty collection created) |
+| `CHROMA_DISTANCE_FN` | `embed_index.py` only |
+| `OLLAMA_MODEL`, `RETRIEVAL_TOP_K`, `PROMPT_TEMPLATE_PATH`, `OLLAMA_REQUEST_TIMEOUT` | Restart server only — no re-index needed |
+
+**And** when the README is read end-to-end, all steps are fully documented in sequence: clone → venv → `pip install -r requirements.txt` → copy `.env.example` → fill credentials → `make ingest` → `make serve` → first query; and the complete Configuration Reference table (all variables, all change requirements) is present and accurate.
 
 ### Story 4.4: Ground-Truth Evaluation Harness
 

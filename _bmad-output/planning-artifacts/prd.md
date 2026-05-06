@@ -247,7 +247,7 @@ When the same logical document exists in multiple formats, PDFs are treated as e
 
 Rag Nord is a single-page web application serving a small, known user group on desktop browsers in a local network environment. The UI is the librarian's primary interface; the terminal is the developer's.
 
-**SPA Framework:** Streamlit or Gradio (decision deferred to implementation). Framework choice criterion: whichever delivers streaming support and citation rendering with least custom code.
+**SPA Framework:** Streamlit. Selected over Gradio for its native streaming support (`st.write_stream`), flexible markdown/HTML rendering required for FR24 (filename + page + snippet per citation card), and interactive stop/copy controls (FR26, FR27).
 
 **Browser Matrix:** Chrome, Firefox, Safari — latest stable, desktop only. Mobile explicitly out of scope.
 
