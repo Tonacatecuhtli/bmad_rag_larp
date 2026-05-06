@@ -1,0 +1,81 @@
+# generated: 2026-05-06
+# last_updated: 2026-05-06
+# project: bmad_rag_larp
+# project_key: NOKEY
+# tracking_system: file-system
+# story_location: _bmad-output/implementation-artifacts
+#
+# STATUS DEFINITIONS:
+# ==================
+# Epic Status:
+#   - backlog: Epic not yet started
+#   - in-progress: Epic actively being worked on
+#   - done: All stories in epic completed
+#
+# Epic Status Transitions:
+#   - backlog → in-progress: Automatically when first story is created (via create-story)
+#   - in-progress → done: Manually when all stories reach 'done' status
+#
+# Story Status:
+#   - backlog: Story only exists in epic file
+#   - ready-for-dev: Story file created in stories folder
+#   - in-progress: Developer actively working on implementation
+#   - review: Ready for code review (via Dev's code-review workflow)
+#   - done: Story completed
+#
+# Retrospective Status:
+#   - optional: Can be completed but not required
+#   - done: Retrospective has been completed
+#
+# WORKFLOW NOTES:
+# ===============
+# - Epic transitions to 'in-progress' automatically when first story is created
+# - Stories can be worked in parallel if team capacity allows
+# - Developer typically creates next story after previous one is 'done' to incorporate learnings
+# - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
+
+generated: 2026-05-06
+last_updated: 2026-05-06
+project: bmad_rag_larp
+project_key: NOKEY
+tracking_system: file-system
+story_location: _bmad-output/implementation-artifacts
+
+development_status:
+
+  # ── Epic 1: Project Foundation & Developer Setup ──────────────────────────
+  epic-1: in-progress
+  1-1-project-scaffold-and-tooling: in-progress
+  1-2-configuration-module-and-environment-validation: backlog
+  epic-1-retrospective: optional
+
+  # ── Epic 2: Corpus Ingestion Pipeline ─────────────────────────────────────
+  epic-2: backlog
+  2-0-sqlite-schema-and-metadata-store-foundation: backlog
+  2-1-drive-file-discovery-and-metadata-capture: backlog
+  2-2-format-priority-and-content-deduplication: backlog
+  2-3-text-extraction-pdf-docx-google-docs-and-german-ocr: backlog
+  2-4-semantic-chunking-and-sqlite-chunk-store: backlog
+  2-5-ingest-observability-and-concurrency-protection: backlog
+  epic-2-retrospective: optional
+
+  # ── Epic 3: Embedding & Vector Index ──────────────────────────────────────
+  epic-3: backlog
+  3-1-multilingual-encoder-module: backlog
+  3-2-chroma-vector-index-and-embedding-script: backlog
+  epic-3-retrospective: optional
+
+  # ── Epic 4: Query API & RAG Engine ────────────────────────────────────────
+  epic-4: backlog
+  4-1-retriever-semantic-search-and-fallback: backlog
+  4-2-generator-ollama-streaming-and-citation-assembly: backlog
+  4-3-fastapi-query-endpoint-and-startup-validation: backlog
+  4-4-ground-truth-evaluation-harness: backlog
+  epic-4-retrospective: optional
+
+  # ── Epic 5: Librarian Chat Interface ──────────────────────────────────────
+  epic-5: backlog
+  5-1-chat-query-input-and-streaming-answer-display: backlog
+  5-2-citation-cards-and-drive-links: backlog
+  5-3-stop-response-copy-and-error-states: backlog
+  epic-5-retrospective: optional
