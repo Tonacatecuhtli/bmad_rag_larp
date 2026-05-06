@@ -144,5 +144,41 @@ def upsert_chunk(chunk: ChunkRecord) -> None:
         )
 
 
+def get_active_files() -> list[FileRecord]:
+    """Return all file records where suppressed=0."""
+    with _get_connection() as conn:
+        rows = conn.execute("SELECT * FROM files WHERE suppressed=0").fetchall()
+    return [FileRecord(
+        source_file_id=row["source_file_id"],
+        filename=row["filename"],
+        mime_type=row["mime_type"],
+        modified_time=row["modified_time"],
+        folder_path=row["folder_path"],
+        web_view_link=row["web_view_link"],
+        format_priority=row["format_priority"],
+        suppressed=row["suppressed"],
+    ) for row in rows]
+
+
+def suppress_file(source_file_id: str) -> None:
+    """Mark a file record as suppressed (suppressed=1). Idempotent."""
+    with _get_connection() as conn:
+        conn.execute(
+            "UPDATE files SET suppressed=1 WHERE source_file_id=?",
+            (source_file_id,),
+        )
+
+
+def chunk_exists_with_hash(source_file_id: str, content_hash: str) -> bool:
+    """Return True if ≥1 chunk exists for source_file_id with matching content_hash."""
+    with _get_connection() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM chunks WHERE source_file_id=? AND content_hash=?",
+            (source_file_id, content_hash),
+        ).fetchone()
+    return row[0] > 0
+
+
+
 # ── Module-level init — schema guaranteed on first import ─────────────────────
 init_db()
