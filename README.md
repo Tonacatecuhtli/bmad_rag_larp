@@ -61,7 +61,7 @@ cp .env.example .env
 | `PROMPT_TEMPLATE_PATH` | | `config/prompts/default.jinja2` | Path to Jinja2 prompt template |
 | `CHROMA_DISTANCE_FN` | | `cosine` | Chroma HNSW distance function — must be `cosine` |
 | `CHROMA_COLLECTION_NAME` | | `rag_nord` | Chroma collection name |
-| `TESSERACT_LANG` | | `deu` | Tesseract OCR language code |
+| `TESSERACT_LANG` | | `deu` | Tesseract OCR language code. **Changing this requires re-running `convert_and_chunk.py → embed_index.py`** to re-extract and re-embed all documents. |
 
 > **Note:** All config is validated at process startup via Pydantic. Missing required variables raise an actionable error before any pipeline logic runs.
 

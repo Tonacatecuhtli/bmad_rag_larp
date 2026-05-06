@@ -55,7 +55,7 @@ development_status:
   2-0-sqlite-schema-and-metadata-store-foundation: review
   2-1-drive-file-discovery-and-metadata-capture: review
   2-2-format-priority-and-content-deduplication: review
-  2-3-text-extraction-pdf-docx-google-docs-and-german-ocr: backlog
+  2-3-text-extraction-pdf-docx-google-docs-and-german-ocr: review
   2-4-semantic-chunking-and-sqlite-chunk-store: backlog
   2-5-ingest-observability-and-concurrency-protection: backlog
   epic-2-retrospective: optional
