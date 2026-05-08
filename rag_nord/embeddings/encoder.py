@@ -26,8 +26,12 @@ _model: SentenceTransformer | None = None
 def _get_model() -> SentenceTransformer:
     global _model
     if _model is None:
+        try:
+            _model = SentenceTransformer(settings.EMBEDDING_MODEL)
+        except Exception:
+            log.exception("encoder.load_failed", model=settings.EMBEDDING_MODEL)
+            raise
         log.info("encoder.load", model=settings.EMBEDDING_MODEL)
-        _model = SentenceTransformer(settings.EMBEDDING_MODEL)
     return _model
 
 

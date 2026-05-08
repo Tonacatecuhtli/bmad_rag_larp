@@ -26,3 +26,15 @@
 | GC-D2 | 2-3 | `_download_binary` does not validate Content-Type against expected MIME — wrong file type silently stored | Low | Add MIME header check after download; log warning and delete if mismatch |
 | GC-D3 | 2-4 | `chunk_document` does not guard against empty `result.pages` input | Negligible | Covered by P5 (extractor returns None for 0-page docs); add defensive assert if desired |
 | GC-D4 | 2-5 | `LOCK_FILE` path hardcoded as `data/.ingest.lock` — not configurable via `Settings` | Low | Add `INGEST_LOCK_FILE: Path = Path("data/.ingest.lock")` to `Settings` |
+
+---
+
+## Deferred from: code review of 3-1-multilingual-encoder-module (2026-05-08)
+
+- Silent token truncation for inputs >512 tokens — sentence-transformers silently truncates; mitigated by 400-token chunk limit < 512 max sequence length; revisit if chunk size is increased
+- Empty/whitespace-only text produces meaningless embeddings — no guard in encoder.encode(); caller (embed_index.py) should filter before calling
+- .tolist() not guarded against non-ndarray return — sentence-transformers always returns ndarray; no production risk; guard if library is changed
+- No device/trust_remote_code pinning in SentenceTransformer() — local offline M1 pipeline; revisit if deployment target changes
+- mode case sensitivity not documented — callers use string literals; document if mode becomes configurable
+- AC2 SQLite raw-text guarantee not end-to-end tested — verify in Story 3.2 review that embed_index.py never writes prefixed text to SQLite
+- Double-prefix inputs produce degraded embeddings — caller contract documented; consider adding a runtime guard (startswith check) in a future hardening pass

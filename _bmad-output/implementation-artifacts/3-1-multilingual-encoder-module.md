@@ -1,6 +1,6 @@
 # Story 3.1: Multilingual Encoder Module
 
-Status: review
+Status: done
 
 ## Story
 
@@ -228,3 +228,17 @@ None — clean implementation.
 |------|--------|--------|
 | 2026-05-08 | Story created | bmad-create-story (claude-sonnet-4.6) |
 | 2026-05-08 | Story implemented: encoder.py with lazy loading, e5 prefix injection, 17 tests, static boundary enforcement | claude-sonnet-4.6 |
+
+### Review Findings
+
+- [x] [Review][Patch] Misleading encoder.load log on constructor failure — log.info fires before SentenceTransformer() is called; if construction throws (bad model name, no disk space, network), the log shows a successful-looking start event with no error event [encoder.py:28-30]
+- [x] [Review][Patch] test_model_not_loaded_on_import loses module reference after reload — importlib.reload(enc_mod) creates a new module object; enc_mod still points to the old one; autouse fixture resets the wrong object [test_encoder.py:35-41]
+- [x] [Review][Patch] Static boundary test does not exclude multi-line docstring interiors or inline trailing comments — only strips lines starting with #/"""/''' ; interior docstring lines and code lines ending with a comment can produce false positives/negatives [test_encoder.py:113-148]
+- [x] [Review][Patch] test_none_mode_raises_value_error weakens AC6 — pytest.raises((ValueError, TypeError)) permits Python's default TypeError; AC6 mandates ValueError specifically [test_encoder.py:185-188]
+- [x] [Review][Defer] Silent token truncation for inputs >512 tokens — sentence-transformers silently truncates; mitigated by architecture (chunks ≤400 tokens < 512 max) — deferred, pre-existing
+- [x] [Review][Defer] Empty/whitespace-only text produces meaningless embeddings — no guard; caller responsibility; no spec requirement — deferred, pre-existing
+- [x] [Review][Defer] .tolist() not guarded against non-ndarray — sentence-transformers always returns ndarray; no production risk — deferred, pre-existing
+- [x] [Review][Defer] No device/trust_remote_code pinning — local offline pipeline on Apple M1; default behavior correct — deferred, pre-existing
+- [x] [Review][Defer] mode case sensitivity not documented — callers use literals from code, not config strings — deferred, pre-existing
+- [x] [Review][Defer] AC2 SQLite raw-text guarantee not end-to-end tested in this story — scope of future chunker/embed_index review — deferred, pre-existing
+- [x] [Review][Defer] Double-prefix inputs produce degraded embeddings — caller contract documented in docstring; no spec requirement for runtime enforcement — deferred, pre-existing

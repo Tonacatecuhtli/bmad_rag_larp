@@ -1,6 +1,7 @@
 """Tests for rag_nord/embeddings/encoder.py — all model calls mocked, no downloads."""
 from __future__ import annotations
 
+import ast
 import importlib
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
@@ -31,8 +32,7 @@ def _make_mock_model(dim: int = 4) -> MagicMock:
 
 def test_model_not_loaded_on_import():
     """Model must NOT be instantiated at import time (lazy load)."""
-    enc_mod._model = None
-    with patch("rag_nord.embeddings.encoder.SentenceTransformer") as mock_cls:
+    with patch("sentence_transformers.SentenceTransformer") as mock_cls:
         importlib.reload(enc_mod)
         mock_cls.assert_not_called()
     enc_mod._model = None
@@ -125,13 +125,12 @@ def test_prefix_strings_only_in_encoder():
     """'passage: ' and 'query: ' must never appear outside encoder.py in production code.
 
     Test files are excluded (they test for the absence of these strings).
-    Comments/docstrings explicitly stating non-use (e.g. 'never adds "passage: "')
-    are excluded by scoping to production code lines that actually assign/use the prefix.
+    Docstring interiors are excluded via AST node detection; inline comments are
+    stripped before pattern matching.
     """
     project_root = Path(__file__).parent.parent
     encoder_path = project_root / "rag_nord" / "embeddings" / "encoder.py"
 
-    # Scope to production code only — exclude tests, .venv, and non-Python dirs
     prod_dirs = [project_root / "rag_nord", project_root / "scripts", project_root / "config"]
     violations = []
     for prod_dir in prod_dirs:
@@ -139,13 +138,31 @@ def test_prefix_strings_only_in_encoder():
             if py_file == encoder_path:
                 continue
             source = py_file.read_text(encoding="utf-8", errors="replace")
+
+            # Collect line numbers that are part of a string-literal expression node
+            # (module/class/function docstrings and bare string constants).
+            docstring_lines: set[int] = set()
+            try:
+                tree = ast.parse(source)
+            except SyntaxError:
+                continue
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Expr)
+                    and isinstance(node.value, ast.Constant)
+                    and isinstance(node.value.value, str)
+                    and node.end_lineno is not None
+                ):
+                    docstring_lines.update(range(node.lineno, node.end_lineno + 1))
+
             for lineno, line in enumerate(source.splitlines(), start=1):
-                stripped = line.strip()
-                # Skip comment lines and docstring lines mentioning the prefix
-                if stripped.startswith("#") or stripped.startswith('"""') or stripped.startswith("'''"):
+                if lineno in docstring_lines:
                     continue
-                if "passage: " in line or "query: " in line:
-                    violations.append(f"{py_file.relative_to(project_root)}:{lineno}: {stripped!r}")
+                # Strip inline comments before pattern matching
+                code_part = line.split("#")[0]
+                if "passage: " in code_part or "query: " in code_part:
+                    violations.append(f"{py_file.relative_to(project_root)}:{lineno}: {line.strip()!r}")
+
     assert violations == [], (
         f"Encoder prefix strings found in production code outside encoder.py:\n"
         + "\n".join(f"  {v}" for v in violations)
@@ -194,7 +211,7 @@ def test_none_mode_raises_value_error():
     """None mode raises ValueError."""
     mock_model = _make_mock_model()
     with patch("rag_nord.embeddings.encoder.SentenceTransformer", return_value=mock_model):
-        with pytest.raises((ValueError, TypeError)):
+        with pytest.raises(ValueError):
             enc_mod.encode("text", mode=None)  # type: ignore[arg-type]
 
 
