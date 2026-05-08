@@ -1,13 +1,6 @@
 # Story 2.0: SQLite Schema & Metadata Store Foundation
 
-Status: review
-
-<!-- Note: Validation is optional. Run validate-create-story for quality check before dev-story. -->
-
-## Story
-
-As a **developer**,
-I want `rag_nord/metadata/store.py` to exist with the full SQLite schema and upsert functions for both file records and chunk records,
+Status: done
 So that all subsequent ingestion stories can write to the database through a single, architecture-compliant module without touching SQLite directly.
 
 ## Acceptance Criteria
@@ -256,3 +249,13 @@ No blockers; clean TDD implementation.
 ### Change Log
 
 - 2025-07-04: Story 2.0 implemented — SQLite schema + metadata store (Claude Sonnet 4.6)
+
+## Review Findings
+
+- [x] [Review][Patch] `executescript()` implicit COMMIT voids rollback — replaced with two individual `conn.execute()` calls [store.py:init_db]
+- [x] [Review][Patch] `web_view_link TEXT NOT NULL` — changed to nullable `TEXT` in schema; `Optional[str]` on dataclasses [store.py:init_db]
+- [x] [Review][Patch] `upsert_file` resets `suppressed=1→0` on every sync — changed to `INSERT … ON CONFLICT DO UPDATE` preserving `suppressed` [store.py:upsert_file]
+- [x] [Review][Patch] `suppress_file` silent no-op on unknown ID — added `cursor.rowcount == 0` warning [store.py:suppress_file]
+- [x] [Review][Defer] Module-level `init_db()` runs on every import — same pattern as `settings = Settings()` (accepted in story 1-2 review); defer to pipeline-startup refactor
+- [x] [Review][Defer] `DB_PATH` CWD-relative — same pattern as `.env` path (accepted in story 1-2 review); defer to deployment story
+

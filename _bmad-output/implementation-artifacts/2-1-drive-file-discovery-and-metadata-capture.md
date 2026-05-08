@@ -1,6 +1,6 @@
 # Story 2.1: Drive File Discovery & Metadata Capture
 
-Status: review
+Status: done
 
 <!-- Note: Validation is optional. Run validate-create-story for quality check before dev-story. -->
 
@@ -309,3 +309,18 @@ Also fixed 2 pre-existing regressions in `test_settings.py::TestMissingRequiredV
 ### Change Log
 
 - 2026-05-06: Story 2.1 implemented — Drive file discovery & metadata capture (Claude Sonnet 4.6)
+
+## Review Findings
+
+- [x] [Review][Patch] `webViewLink` silently stored as `""` — changed to `item.get("webViewLink")` (None when absent) + log warning [drive.py:_list_files]
+- [x] [Review][Patch] `_list_files` unbounded recursion — added `depth`/`max_depth=20` params with early return [drive.py:_list_files]
+- [x] [Review][Patch] `folder_id` single-quote injection — added `_validate_drive_id()` regex check before query [drive.py:_validate_drive_id]
+- [x] [Review][Patch] `_mime_to_priority` KeyError on unknown MIME — changed to `.get(mime, 999)` [drive.py:_mime_to_priority]
+- [x] [Review][Patch] `export_google_doc` retry re-executes consumed HttpRequest — wrapped in `lambda:` so request rebuilds per retry [drive.py:export_google_doc]
+- [x] [Review][Patch] Corrupt/revoked `token.json` not recovered — wrapped credential load + refresh in try/except with re-auth fallback [drive.py:build_service]
+- [x] [Review][Patch] Mime-type aggregation in `drive_sync.py` violated thin-CLI AC — moved counter + breakdown log into `sync_drive()` [drive.py:sync_drive + scripts/drive_sync.py]
+- [x] [Review][Defer] `TOKEN_PATH` CWD-relative — same pattern as `.env` (accepted in story 1-2 review); defer to deployment story
+- [x] [Review][Defer] `download_binary` loads full file into memory — streaming optimization; out of story scope
+- [x] [Review][Defer] No connection pool / thread-local safety — concurrent ingestion not in scope
+- [x] [Review][Defer] `INSERT OR REPLACE` on chunks changes rowid — no table currently FK-references chunk_id; defer to Epic 3
+

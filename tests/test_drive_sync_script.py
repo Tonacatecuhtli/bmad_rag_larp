@@ -18,7 +18,7 @@ def test_drive_sync_acquires_lock():
         patch("scripts.drive_sync.acquire_ingest_lock") as mock_lock,
         patch("scripts.drive_sync.configure_structlog"),
         patch("scripts.drive_sync.build_service", return_value=MagicMock()),
-        patch("scripts.drive_sync.sync_drive", return_value=[]),
+        patch("scripts.drive_sync.sync_drive"),
     ):
         mock_lock.return_value = nullcontext()
         script_mod.main()
@@ -31,7 +31,7 @@ def test_drive_sync_configures_structlog():
         patch("scripts.drive_sync.acquire_ingest_lock", return_value=nullcontext()),
         patch("scripts.drive_sync.configure_structlog") as mock_configure,
         patch("scripts.drive_sync.build_service", return_value=MagicMock()),
-        patch("scripts.drive_sync.sync_drive", return_value=[]),
+        patch("scripts.drive_sync.sync_drive"),
     ):
         script_mod.main()
     mock_configure.assert_called_once()
@@ -52,7 +52,7 @@ def test_drive_sync_configures_structlog_before_lock():
         patch("scripts.drive_sync.configure_structlog", side_effect=track_configure),
         patch("scripts.drive_sync.acquire_ingest_lock", side_effect=track_lock),
         patch("scripts.drive_sync.build_service", return_value=MagicMock()),
-        patch("scripts.drive_sync.sync_drive", return_value=[]),
+        patch("scripts.drive_sync.sync_drive"),
     ):
         script_mod.main()
 

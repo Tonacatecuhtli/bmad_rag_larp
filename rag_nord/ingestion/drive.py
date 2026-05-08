@@ -3,13 +3,16 @@
 All other modules must call functions in this module. No other module may
 import googleapiclient or hold a Drive service reference directly.
 """
+import collections
 import io
 import os
+import re
 from pathlib import Path
 from typing import Generator
 
 import structlog
 from google.api_core import retry as google_retry
+from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
@@ -50,6 +53,15 @@ _RETRY = google_retry.Retry(
 )
 
 
+_DRIVE_ID_RE = re.compile(r'^[A-Za-z0-9_-]+$')
+
+
+def _validate_drive_id(folder_id: str) -> None:
+    """Raise ValueError if folder_id contains characters that could break the Drive query."""
+    if not _DRIVE_ID_RE.match(folder_id):
+        raise ValueError(f"Invalid Drive folder ID: {folder_id!r}")
+
+
 # ── Auth ──────────────────────────────────────────────────────────────────────
 
 def build_service():
@@ -57,14 +69,22 @@ def build_service():
 
     Uses OAuth2 user credentials. On first run, opens a browser for consent
     and caches the token to TOKEN_PATH. Subsequent runs refresh silently.
+    Corrupt or revoked tokens fall back to a fresh OAuth flow automatically.
     """
     creds = None
     if os.path.exists(TOKEN_PATH):
-        creds = Credentials.from_authorized_user_file(TOKEN_PATH, SCOPES)
+        try:
+            creds = Credentials.from_authorized_user_file(TOKEN_PATH, SCOPES)
+        except Exception:
+            log.warning("drive_auth.token_unreadable", token_path=TOKEN_PATH)
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
-            creds.refresh(Request())
-        else:
+            try:
+                creds.refresh(Request())
+            except RefreshError:
+                log.warning("drive_auth.refresh_failed_reauthing", token_path=TOKEN_PATH)
+                creds = None
+        if not creds or not creds.valid:
             flow = InstalledAppFlow.from_client_secrets_file(
                 settings.DRIVE_CREDENTIALS_FILE, SCOPES
             )
@@ -77,7 +97,7 @@ def build_service():
 # ── Internal helpers ──────────────────────────────────────────────────────────
 
 def _mime_to_priority(mime: str) -> int:
-    return _MIME_PRIORITY[mime]
+    return _MIME_PRIORITY.get(mime, 999)
 
 
 def _list_files(
@@ -85,12 +105,24 @@ def _list_files(
     folder_id: str,
     folder_path: str,
     retry,
+    depth: int = 0,
+    max_depth: int = 20,
 ) -> Generator[FileRecord, None, None]:
     """Recursively yield FileRecord for every supported-mime file under folder_id.
 
     Handles pagination (nextPageToken) and sub-folder recursion.
     All API calls are wrapped with the supplied retry object.
+    Stops at max_depth to guard against cycles or abnormally deep trees.
     """
+    if depth > max_depth:
+        log.warning(
+            "drive_sync.max_depth_exceeded",
+            folder_id=folder_id,
+            folder_path=folder_path,
+            max_depth=max_depth,
+        )
+        return
+    _validate_drive_id(folder_id)
     page_token = None
     while True:
         request = service.files().list(
@@ -105,15 +137,22 @@ def _list_files(
             if mime == _FOLDER_MIME:
                 sub_name = item["name"]
                 sub_path = f"{folder_path}/{sub_name}".lstrip("/") if folder_path else sub_name
-                yield from _list_files(service, item["id"], sub_path, retry)
+                yield from _list_files(service, item["id"], sub_path, retry, depth + 1, max_depth)
             elif mime in SUPPORTED_MIME_TYPES:
+                web_view_link = item.get("webViewLink")
+                if web_view_link is None:
+                    log.warning(
+                        "drive_sync.missing_web_view_link",
+                        source_file_id=item["id"],
+                        filename=item["name"],
+                    )
                 yield FileRecord(
                     source_file_id=item["id"],
                     filename=item["name"],
                     mime_type=mime,
                     modified_time=item["modifiedTime"],
                     folder_path=folder_path or "/",
-                    web_view_link=item.get("webViewLink", ""),
+                    web_view_link=web_view_link,
                     format_priority=_mime_to_priority(mime),
                     suppressed=0,
                 )
@@ -143,7 +182,16 @@ def sync_drive(service) -> list[FileRecord]:
             filename=record.filename,
             mime_type=record.mime_type,
         )
-    log.info("drive_sync.complete", total_files=len(records))
+    mime_counts = collections.Counter(r.mime_type for r in records)
+    log.info(
+        "drive_sync.complete",
+        total_files=len(records),
+        google_docs=mime_counts.get("application/vnd.google-apps.document", 0),
+        docx=mime_counts.get(
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 0
+        ),
+        pdf=mime_counts.get("application/pdf", 0),
+    )
     return records
 
 
@@ -172,6 +220,6 @@ def export_google_doc(service, file_id: str) -> str:
     Returns the decoded text content.
     """
     content = _RETRY(
-        service.files().export(fileId=file_id, mimeType="text/plain").execute
+        lambda: service.files().export(fileId=file_id, mimeType="text/plain").execute()
     )()
     return content.decode("utf-8") if isinstance(content, bytes) else content

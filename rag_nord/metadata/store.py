@@ -9,6 +9,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+import structlog
+
+log = structlog.get_logger()
+
 
 # ── DB path ───────────────────────────────────────────────────────────────────
 
@@ -44,23 +48,24 @@ def _get_connection():
 def init_db() -> None:
     """Create tables if they don't exist. Idempotent — safe to call multiple times."""
     with _get_connection() as conn:
-        conn.executescript("""
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS files (
                 source_file_id   TEXT PRIMARY KEY,
                 filename         TEXT NOT NULL,
                 mime_type        TEXT NOT NULL,
                 modified_time    TEXT NOT NULL,
                 folder_path      TEXT NOT NULL,
-                web_view_link    TEXT NOT NULL,
+                web_view_link    TEXT,
                 format_priority  INTEGER NOT NULL DEFAULT 3,
                 suppressed       INTEGER NOT NULL DEFAULT 0
-            );
-
+            )
+        """)
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS chunks (
                 chunk_id          TEXT PRIMARY KEY,
                 source_file_id    TEXT NOT NULL,
                 filename          TEXT NOT NULL,
-                web_view_link     TEXT NOT NULL,
+                web_view_link     TEXT,
                 page_number       INTEGER,
                 chunk_index       INTEGER NOT NULL,
                 token_count       INTEGER NOT NULL,
@@ -68,7 +73,7 @@ def init_db() -> None:
                 ingest_timestamp  TEXT NOT NULL,
                 UNIQUE (source_file_id, chunk_index),
                 FOREIGN KEY (source_file_id) REFERENCES files(source_file_id)
-            );
+            )
         """)
 
 
@@ -81,7 +86,7 @@ class FileRecord:
     mime_type: str         # e.g. "application/pdf"
     modified_time: str     # ISO 8601 string from Drive API
     folder_path: str       # Human-readable path, e.g. "Regelwerk/Kapitel 1"
-    web_view_link: str     # Drive URL used in citations
+    web_view_link: Optional[str]  # Drive URL used in citations; None if unavailable
     format_priority: int   # 1=Google Doc, 2=DOCX, 3=PDF — used by dedup
     suppressed: int        # 0=active, 1=suppressed by dedup (lower priority dup)
 
@@ -91,7 +96,7 @@ class ChunkRecord:
     chunk_id: str              # Unique ID, e.g. f"{source_file_id}_{chunk_index:04d}"
     source_file_id: str        # FK → files.source_file_id
     filename: str              # Denormalized for fast citation display
-    web_view_link: str         # Denormalized for citations
+    web_view_link: Optional[str]   # Denormalized for citations; None if unavailable
     page_number: Optional[int] # None for Google Docs (no page concept)
     chunk_index: int           # 0-based index within the file
     token_count: int           # Token count of this chunk
@@ -102,13 +107,25 @@ class ChunkRecord:
 # ── Public API ────────────────────────────────────────────────────────────────
 
 def upsert_file(record: FileRecord) -> None:
-    """Insert or replace a file metadata record keyed on source_file_id."""
+    """Insert or update a file metadata record keyed on source_file_id.
+
+    On conflict, updates all mutable metadata fields but intentionally
+    preserves the existing ``suppressed`` flag so dedup decisions survive
+    subsequent sync runs.
+    """
     with _get_connection() as conn:
         conn.execute(
-            """INSERT OR REPLACE INTO files
+            """INSERT INTO files
                (source_file_id, filename, mime_type, modified_time,
                 folder_path, web_view_link, format_priority, suppressed)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(source_file_id) DO UPDATE SET
+                   filename        = excluded.filename,
+                   mime_type       = excluded.mime_type,
+                   modified_time   = excluded.modified_time,
+                   folder_path     = excluded.folder_path,
+                   web_view_link   = excluded.web_view_link,
+                   format_priority = excluded.format_priority""",
             (
                 record.source_file_id,
                 record.filename,
@@ -163,10 +180,12 @@ def get_active_files() -> list[FileRecord]:
 def suppress_file(source_file_id: str) -> None:
     """Mark a file record as suppressed (suppressed=1). Idempotent."""
     with _get_connection() as conn:
-        conn.execute(
+        cursor = conn.execute(
             "UPDATE files SET suppressed=1 WHERE source_file_id=?",
             (source_file_id,),
         )
+    if cursor.rowcount == 0:
+        log.warning("suppress_file.not_found", source_file_id=source_file_id)
 
 
 def chunk_exists_with_hash(source_file_id: str, content_hash: str) -> bool:

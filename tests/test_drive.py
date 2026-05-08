@@ -215,7 +215,77 @@ class TestRecursiveTraversal:
         assert results[0].folder_path == "A/B"
 
 
-# ── Pagination tests ──────────────────────────────────────────────────────────
+# ── Depth guard tests ─────────────────────────────────────────────────────────
+
+class TestDepthGuard:
+    def test_stops_at_max_depth(self):
+        """_list_files must stop recursing when depth exceeds max_depth."""
+        from rag_nord.ingestion.drive import _list_files
+        # Build a chain: root → sub1 → sub2 (file inside sub2)
+        svc = _build_mock_service({
+            "root": [_make_response([_make_folder_item("sub1", "A")])],
+            "sub1": [_make_response([_make_folder_item("sub2", "B")])],
+            "sub2": [_make_response([_make_item("f1", "Deep.pdf", "application/pdf")])],
+        })
+        # max_depth=1 allows root→sub1 but stops before sub2
+        results = list(_list_files(svc, "root", "", _NOOP_RETRY, max_depth=1))
+        assert results == [], "No files should be yielded beyond max_depth"
+
+    def test_normal_depth_within_limit(self):
+        """Files within max_depth must still be discovered."""
+        from rag_nord.ingestion.drive import _list_files
+        svc = _build_mock_service({
+            "root": [_make_response([_make_folder_item("sub1", "A")])],
+            "sub1": [_make_response([_make_item("f1", "File.pdf", "application/pdf")])],
+        })
+        results = list(_list_files(svc, "root", "", _NOOP_RETRY, max_depth=5))
+        assert len(results) == 1
+
+
+# ── Drive ID validation tests ─────────────────────────────────────────────────
+
+class TestValidateDriveId:
+    def test_valid_alphanumeric_id(self):
+        from rag_nord.ingestion.drive import _validate_drive_id
+        _validate_drive_id("1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs")  # must not raise
+
+    def test_valid_id_with_underscore_and_hyphen(self):
+        from rag_nord.ingestion.drive import _validate_drive_id
+        _validate_drive_id("abc_123-XYZ")  # must not raise
+
+    def test_id_with_single_quote_raises(self):
+        from rag_nord.ingestion.drive import _validate_drive_id
+        import pytest
+        with pytest.raises(ValueError, match="Invalid Drive folder ID"):
+            _validate_drive_id("abc'def")
+
+    def test_id_with_space_raises(self):
+        from rag_nord.ingestion.drive import _validate_drive_id
+        import pytest
+        with pytest.raises(ValueError):
+            _validate_drive_id("abc def")
+
+
+# ── webViewLink absent tests ──────────────────────────────────────────────────
+
+class TestWebViewLinkAbsent:
+    def test_missing_webviewlink_yields_none(self):
+        """When webViewLink is absent from Drive API response, web_view_link must be None."""
+        from rag_nord.ingestion.drive import _list_files
+        item = {
+            "id": "f1",
+            "name": "File.pdf",
+            "mimeType": "application/pdf",
+            "modifiedTime": "2026-01-01T00:00:00.000Z",
+            # webViewLink intentionally omitted
+        }
+        svc = _build_mock_service({"root": [_make_response([item])]})
+        results = list(_list_files(svc, "root", "", _NOOP_RETRY))
+        assert len(results) == 1
+        assert results[0].web_view_link is None
+
+
+
 
 class TestPagination:
     def test_second_page_is_fetched(self):

@@ -121,6 +121,28 @@ class TestUpsertFile:
         conn.close()
         assert row[0] == "New Name.pdf"
 
+    def test_upsert_file_preserves_suppressed_flag(self, tmp_store):
+        """Re-upserting a suppressed file must NOT reset suppressed back to 0."""
+        tmp_store.upsert_file(make_file())
+        # Manually suppress the file
+        tmp_store.suppress_file("file-001")
+        conn = sqlite3.connect(tmp_store.DB_PATH)
+        suppressed = conn.execute(
+            "SELECT suppressed FROM files WHERE source_file_id='file-001'"
+        ).fetchone()[0]
+        conn.close()
+        assert suppressed == 1, "suppress_file should set suppressed=1"
+
+        # Simulate a re-sync: upsert with updated filename (suppressed=0 in record)
+        tmp_store.upsert_file(make_file(filename="Renamed.pdf"))
+        conn = sqlite3.connect(tmp_store.DB_PATH)
+        row = conn.execute(
+            "SELECT filename, suppressed FROM files WHERE source_file_id='file-001'"
+        ).fetchone()
+        conn.close()
+        assert row[0] == "Renamed.pdf", "filename should be updated by upsert"
+        assert row[1] == 1, "suppressed flag must survive re-sync upsert"
+
     def test_citation_fields_present(self, tmp_store):
         """web_view_link and filename must be stored correctly for citations."""
         rec = make_file(
@@ -228,3 +250,22 @@ class TestAtomicity:
         ).fetchone()
         conn.close()
         assert row is None, "Rolled-back write must not persist"
+
+
+# ── suppress_file tests ───────────────────────────────────────────────────────
+
+class TestSuppressFile:
+    def test_suppress_file_sets_flag(self, tmp_store):
+        tmp_store.upsert_file(make_file())
+        tmp_store.suppress_file("file-001")
+        conn = sqlite3.connect(tmp_store.DB_PATH)
+        row = conn.execute("SELECT suppressed FROM files WHERE source_file_id='file-001'").fetchone()
+        conn.close()
+        assert row[0] == 1
+
+    def test_suppress_file_unknown_id_logs_warning(self, tmp_store):
+        """suppress_file on a non-existent ID must log a warning, not raise."""
+        from unittest.mock import patch
+        with patch.object(tmp_store, "log") as mock_log:
+            tmp_store.suppress_file("does-not-exist")
+        mock_log.warning.assert_called_once()
