@@ -1,6 +1,7 @@
 """Semantic text chunker — splits ExtractionResult into ChunkRecords.
 
-Produces raw text chunks only; never adds "passage: " prefix.
+Produces raw text chunks only; never adds the e5 passage/query prefix.
+Prefix injection is the sole responsibility of rag_nord/embeddings/encoder.py.
 Never touches SQLite — callers call store.upsert_chunk() with the results.
 
 Note: each chunk's ``content_hash`` stores the SHA-256 of the full source
