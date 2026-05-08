@@ -56,6 +56,7 @@ class TestRunPipeline:
                 web_view_link="https://x", page_number=1, chunk_index=0,
                 token_count=2, content_hash=hashlib.sha256(b"Hallo Welt").hexdigest(),
                 ingest_timestamp=datetime.now(timezone.utc).isoformat(),
+                chunk_text="Hallo Welt",
             )]
         return {
             "build_service": patch.object(script_mod, "build_service",
@@ -136,10 +137,10 @@ class TestRunPipeline:
         chunks = [
             ChunkRecord("f001_0000", "f001", "Doc.pdf", "https://x",
                         1, 0, 5, hashlib.sha256(b"a").hexdigest(),
-                        datetime.now(timezone.utc).isoformat()),
+                        datetime.now(timezone.utc).isoformat(), "text a"),
             ChunkRecord("f001_0001", "f001", "Doc.pdf", "https://x",
                         1, 1, 5, hashlib.sha256(b"b").hexdigest(),
-                        datetime.now(timezone.utc).isoformat()),
+                        datetime.now(timezone.utc).isoformat(), "text b"),
         ]
         patches = self._patch_all(chunks=chunks)
         with patches["build_service"], patches["get_active_files"], \
@@ -215,7 +216,7 @@ class TestPerFileErrorIsolation:
         chunks = [ChunkRecord(
             "good_0000", "good", "Doc.pdf", "https://x",
             1, 0, 2, hashlib.sha256(b"x").hexdigest(),
-            datetime.now(timezone.utc).isoformat(),
+            datetime.now(timezone.utc).isoformat(), "text x",
         )]
 
         with patch.object(script_mod, "acquire_ingest_lock", return_value=nullcontext()), \

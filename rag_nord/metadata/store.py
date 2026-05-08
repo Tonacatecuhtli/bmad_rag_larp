@@ -71,10 +71,17 @@ def init_db() -> None:
                 token_count       INTEGER NOT NULL,
                 content_hash      TEXT NOT NULL,
                 ingest_timestamp  TEXT NOT NULL,
+                chunk_text        TEXT NOT NULL DEFAULT '',
                 UNIQUE (source_file_id, chunk_index),
                 FOREIGN KEY (source_file_id) REFERENCES files(source_file_id)
             )
         """)
+        # Migration: add chunk_text column to existing databases that predate this field.
+        try:
+            conn.execute("ALTER TABLE chunks ADD COLUMN chunk_text TEXT NOT NULL DEFAULT ''")
+        except sqlite3.OperationalError as exc:
+            if "duplicate column name" not in str(exc):
+                raise
 
 
 # ── Data records ──────────────────────────────────────────────────────────────
@@ -102,6 +109,7 @@ class ChunkRecord:
     token_count: int           # Token count of this chunk
     content_hash: str          # SHA-256 of raw chunk text (for dedup)
     ingest_timestamp: str      # ISO 8601 UTC string
+    chunk_text: str            # Raw text of this chunk (never prefixed)
 
 
 # ── Public API ────────────────────────────────────────────────────────────────
@@ -145,8 +153,9 @@ def upsert_chunk(chunk: ChunkRecord) -> None:
         conn.execute(
             """INSERT OR REPLACE INTO chunks
                (chunk_id, source_file_id, filename, web_view_link,
-                page_number, chunk_index, token_count, content_hash, ingest_timestamp)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                page_number, chunk_index, token_count, content_hash,
+                ingest_timestamp, chunk_text)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 chunk.chunk_id,
                 chunk.source_file_id,
@@ -157,6 +166,7 @@ def upsert_chunk(chunk: ChunkRecord) -> None:
                 chunk.token_count,
                 chunk.content_hash,
                 chunk.ingest_timestamp,
+                chunk.chunk_text,
             ),
         )
 
@@ -196,6 +206,31 @@ def chunk_exists_with_hash(source_file_id: str, content_hash: str) -> bool:
             (source_file_id, content_hash),
         ).fetchone()
     return row[0] > 0
+
+
+def get_all_chunks() -> list[ChunkRecord]:
+    """Return all chunk records ordered by chunk_id.
+
+    Used by embed_index.py to drive the embedding loop. Every chunk returned
+    carries its raw ``chunk_text`` so the caller can pass it to ``encoder.encode``
+    without re-reading any files from disk.
+    """
+    with _get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM chunks ORDER BY chunk_id"
+        ).fetchall()
+    return [ChunkRecord(
+        chunk_id=row["chunk_id"],
+        source_file_id=row["source_file_id"],
+        filename=row["filename"],
+        web_view_link=row["web_view_link"],
+        page_number=row["page_number"],
+        chunk_index=row["chunk_index"],
+        token_count=row["token_count"],
+        content_hash=row["content_hash"],
+        ingest_timestamp=row["ingest_timestamp"],
+        chunk_text=row["chunk_text"],
+    ) for row in rows]
 
 
 

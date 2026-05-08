@@ -45,6 +45,7 @@ def make_chunk(source_file_id="file-001", chunk_index=0, **kwargs) -> ChunkRecor
         token_count=120,
         content_hash="abc123def456" * 4,  # 48-char placeholder hash
         ingest_timestamp="2026-05-06T20:00:00Z",
+        chunk_text="Dies ist ein Beispieltext für den ersten Chunk.",
     )
     defaults.update(kwargs)
     return ChunkRecord(**defaults)
@@ -79,7 +80,7 @@ class TestSchema:
         conn.close()
         required = {"chunk_id", "source_file_id", "filename", "web_view_link",
                     "page_number", "chunk_index", "token_count", "content_hash",
-                    "ingest_timestamp"}
+                    "ingest_timestamp", "chunk_text"}
         assert required <= cols
 
     def test_init_db_is_idempotent(self, tmp_store):
@@ -226,6 +227,62 @@ class TestUpsertChunk:
         count = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
         conn.close()
         assert count == 5
+
+    def test_chunk_text_stored_and_retrieved(self, tmp_store):
+        """chunk_text must be persisted and returned correctly."""
+        tmp_store.upsert_file(make_file())
+        text = "Der Magier wirkte einen mächtigen Zauber."
+        tmp_store.upsert_chunk(make_chunk(chunk_text=text))
+        conn = sqlite3.connect(tmp_store.DB_PATH)
+        row = conn.execute("SELECT chunk_text FROM chunks").fetchone()
+        conn.close()
+        assert row[0] == text
+
+    def test_chunk_text_updated_on_upsert(self, tmp_store):
+        """Re-ingesting the same chunk position must update chunk_text."""
+        tmp_store.upsert_file(make_file())
+        tmp_store.upsert_chunk(make_chunk(chunk_text="old text"))
+        tmp_store.upsert_chunk(make_chunk(chunk_text="new text"))
+        conn = sqlite3.connect(tmp_store.DB_PATH)
+        row = conn.execute("SELECT chunk_text FROM chunks").fetchone()
+        conn.close()
+        assert row[0] == "new text"
+
+
+# ── get_all_chunks tests ──────────────────────────────────────────────────────
+
+class TestGetAllChunks:
+    def test_get_all_chunks_empty(self, tmp_store):
+        """Returns empty list when no chunks exist."""
+        result = tmp_store.get_all_chunks()
+        assert result == []
+
+    def test_get_all_chunks_returns_all(self, tmp_store):
+        """Returns one ChunkRecord per row in chunks table."""
+        tmp_store.upsert_file(make_file())
+        for i in range(3):
+            tmp_store.upsert_chunk(make_chunk(chunk_index=i,
+                                              chunk_text=f"chunk text {i}"))
+        chunks = tmp_store.get_all_chunks()
+        assert len(chunks) == 3
+
+    def test_get_all_chunks_preserves_chunk_text(self, tmp_store):
+        """chunk_text field must survive the round-trip through SQLite."""
+        tmp_store.upsert_file(make_file())
+        text = "Regelwerk Kapitel Drei"
+        tmp_store.upsert_chunk(make_chunk(chunk_text=text))
+        chunks = tmp_store.get_all_chunks()
+        assert chunks[0].chunk_text == text
+
+    def test_get_all_chunks_returns_chunk_records(self, tmp_store):
+        """Each item in the list is a ChunkRecord with all expected fields."""
+        from rag_nord.metadata.store import ChunkRecord
+        tmp_store.upsert_file(make_file())
+        tmp_store.upsert_chunk(make_chunk())
+        chunks = tmp_store.get_all_chunks()
+        assert isinstance(chunks[0], ChunkRecord)
+        assert chunks[0].chunk_id == "file-001_0000"
+        assert chunks[0].source_file_id == "file-001"
 
 
 # ── Atomicity tests ───────────────────────────────────────────────────────────

@@ -38,3 +38,16 @@
 - mode case sensitivity not documented — callers use string literals; document if mode becomes configurable
 - AC2 SQLite raw-text guarantee not end-to-end tested — verify in Story 3.2 review that embed_index.py never writes prefixed text to SQLite
 - Double-prefix inputs produce degraded embeddings — caller contract documented; consider adding a runtime guard (startswith check) in a future hardening pass
+
+## Deferred from: code review of 3-2-chroma-vector-index-and-embedding-script (2026-05-08)
+
+- `get_all_chunks()` loads entire corpus into memory with `fetchall()` — for large corpora this will OOM; fix is to yield rows in batches [`rag_nord/metadata/store.py` get_all_chunks()] — acceptable for current corpus size
+- Migrated rows get `chunk_text=''`; empty text produces embeddings of only the passage prefix — add a skip/warn guard in `run()` for empty chunk_text [`store.py` migration, `embed_index.py`] — production DB currently has 0 chunks; will be populated fresh by convert_and_chunk
+- `_collection` lazy singleton has no threading lock — two simultaneous callers can open two `PersistentClient` instances on the same directory [`rag_nord/index/chroma.py`] — current use is single-threaded; revisit in Story 4 (query API)
+- `CHROMA_DIR = Path("data/chroma")` is CWD-relative — running from a non-project-root directory silently creates a shadow collection [`rag_nord/index/chroma.py`] — pre-existing pattern from `store.py` DB_PATH; defer to deployment story
+- `encoder.encode()` failure mid-loop leaves Chroma partially indexed with no recovery path — no per-chunk error isolation or embedded-flag in SQLite [`embed_index.py`] — re-run is idempotent via upsert
+- `INSERT OR REPLACE` in `upsert_chunk()` deletes and reinserts rows, would cascade-delete any FK-dependent table [`store.py`] — pre-existing; no FK-dependent table exists yet
+- `store.init_db()` called outside lock in `main()` rather than inside `run()` — spec Task 2 says `run()` should call `init_db()`; functionally equivalent due to module-level auto-init [`embed_index.py`]
+- `query()` silently returns fewer results than `n_results` when collection size < n_results with no signal to caller [`rag_nord/index/chroma.py`] — Story 4 retriever can handle variable-length results
+- `chunk_text` has no upper-bound size guard before SQLite write — chunker's sliding window bounds tokens; direct DB writes are internal only
+- `_model` singleton in `encoder.py` has the same TOCTOU threading race as `_collection` — pre-existing issue not introduced by this story

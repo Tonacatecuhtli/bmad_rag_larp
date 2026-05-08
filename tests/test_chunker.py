@@ -73,6 +73,7 @@ def test_short_text_produces_one_chunk():
     assert len(chunks) == 1
     assert chunks[0].chunk_index == 0
     assert chunks[0].token_count == 2
+    assert chunks[0].chunk_text == "Hallo Welt"
 
 
 def test_single_chunk_token_count_matches_word_count():

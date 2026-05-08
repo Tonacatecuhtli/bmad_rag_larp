@@ -314,6 +314,7 @@ class TestChunkExistsWithHash:
             page_number=1, chunk_index=0, token_count=100,
             content_hash="deadbeef" * 8,
             ingest_timestamp="2026-01-01T00:00:00Z",
+            chunk_text="test text",
         ))
         assert tmp_store.chunk_exists_with_hash("file-1", "deadbeef" * 8) is True
 
@@ -330,6 +331,7 @@ class TestChunkExistsWithHash:
             page_number=1, chunk_index=0, token_count=100,
             content_hash="oldhash" * 8,
             ingest_timestamp="2026-01-01T00:00:00Z",
+            chunk_text="test text",
         ))
         assert tmp_store.chunk_exists_with_hash("file-1", "newhash" * 8) is False
 
@@ -346,5 +348,6 @@ class TestChunkExistsWithHash:
             page_number=1, chunk_index=0, token_count=100,
             content_hash="matchhash" * 6,
             ingest_timestamp="2026-01-01T00:00:00Z",
+            chunk_text="test text",
         ))
         assert tmp_store.chunk_exists_with_hash("other-file", "matchhash" * 6) is False

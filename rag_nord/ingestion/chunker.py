@@ -79,6 +79,7 @@ def chunk_document(
             token_count=len(window),
             content_hash=result.content_hash,
             ingest_timestamp=datetime.now(timezone.utc).isoformat(),
+            chunk_text=text,
         ))
         idx += step
         chunk_index += 1

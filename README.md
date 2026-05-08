@@ -63,6 +63,18 @@ cp .env.example .env
 | `CHROMA_COLLECTION_NAME` | | `rag_nord` | Chroma collection name |
 | `TESSERACT_LANG` | | `deu` | Tesseract OCR language code. **Changing this requires re-running `convert_and_chunk.py → embed_index.py`** to re-extract and re-embed all documents. |
 
+### Pipeline Runbook
+
+Which ingest steps must be re-run when a config variable changes:
+
+| Config variable | Change requires |
+|---|---|
+| `DRIVE_FOLDER_ID` | Full pipeline: `drive_sync.py → convert_and_chunk.py → embed_index.py` |
+| `TESSERACT_LANG` | `convert_and_chunk.py → embed_index.py` |
+| `EMBEDDING_MODEL` | `embed_index.py` only — old vectors are incompatible with a new model's embedding space |
+| `CHROMA_COLLECTION_NAME` | `embed_index.py` only — a new empty collection is created |
+| `CHROMA_DISTANCE_FN` | `embed_index.py` only — existing collection must be rebuilt with the new distance function |
+
 > **Note:** All config is validated at process startup via Pydantic. Missing required variables raise an actionable error before any pipeline logic runs.
 
 ## Development

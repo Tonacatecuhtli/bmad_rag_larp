@@ -1,6 +1,6 @@
 # Story 3.2: Chroma Vector Index & Embedding Script
 
-Status: ready-for-dev
+Status: done
 
 ## Story
 
@@ -24,50 +24,50 @@ So that the vector index is populated and ready for semantic search, and can be 
 
 ## Tasks / Subtasks
 
-- [ ] Task 0: Add `chunk_text` to SQLite schema — prerequisite for AC4 (AC1, AC3, AC4)
-  - [ ] Add `chunk_text TEXT NOT NULL DEFAULT ''` column to `chunks` table in `store.py` `init_db()`
-  - [ ] Add `chunk_text: str` field to `ChunkRecord` dataclass in `store.py`
-  - [ ] Update `upsert_chunk()` SQL in `store.py` to persist `chunk_text`
-  - [ ] Add `get_all_chunks() -> list[ChunkRecord]` to `store.py`
-  - [ ] Update `chunker.py`: populate `chunk_text=" ".join(window)` in `ChunkRecord` construction
-  - [ ] Update `tests/test_store.py`: add `chunk_text` to all `ChunkRecord` fixtures
-  - [ ] Update `tests/test_chunker.py`: add `chunk_text` to all `ChunkRecord` assertions
-  - [ ] Write migration: `ALTER TABLE chunks ADD COLUMN chunk_text TEXT NOT NULL DEFAULT ''` (add to `init_db()` as idempotent DDL)
+- [x] Task 0: Add `chunk_text` to SQLite schema — prerequisite for AC4 (AC1, AC3, AC4)
+  - [x] Add `chunk_text TEXT NOT NULL DEFAULT ''` column to `chunks` table in `store.py` `init_db()`
+  - [x] Add `chunk_text: str` field to `ChunkRecord` dataclass in `store.py`
+  - [x] Update `upsert_chunk()` SQL in `store.py` to persist `chunk_text`
+  - [x] Add `get_all_chunks() -> list[ChunkRecord]` to `store.py`
+  - [x] Update `chunker.py`: populate `chunk_text=" ".join(window)` in `ChunkRecord` construction
+  - [x] Update `tests/test_store.py`: add `chunk_text` to all `ChunkRecord` fixtures
+  - [x] Update `tests/test_chunker.py`: add `chunk_text` to all `ChunkRecord` assertions
+  - [x] Write migration: `ALTER TABLE chunks ADD COLUMN chunk_text TEXT NOT NULL DEFAULT ''` (add to `init_db()` as idempotent DDL)
 
-- [ ] Task 1: Create `rag_nord/index/chroma.py` (AC2, AC5)
-  - [ ] Module-level `_collection: Collection | None = None` lazy singleton
-  - [ ] `_get_collection()` → calls `chromadb.PersistentClient(path="data/chroma")` then `get_or_create_collection(name=settings.CHROMA_COLLECTION_NAME, metadata={"hnsw:space": settings.CHROMA_DISTANCE_FN})`, caches globally, logs `chroma.open` with `collection=` field
-  - [ ] `upsert(chunk_id: str, vector: list[float], metadata: dict, document: str) -> None` — calls `collection.upsert(ids=[chunk_id], embeddings=[vector], metadatas=[metadata], documents=[document])`
-  - [ ] `query(vector: list[float], n_results: int) -> list[dict]` — calls `collection.query(query_embeddings=[vector], n_results=n_results, include=["metadatas","documents","distances"])` and returns flat list of result dicts
-  - [ ] `count() -> int` — `collection.count()` (used in tests and health check)
-  - [ ] All paths from `data/chroma/` — `Path("data/chroma")` like `store.py` uses `Path("data/metadata.db")`
+- [x] Task 1: Create `rag_nord/index/chroma.py` (AC2, AC5)
+  - [x] Module-level `_collection: Collection | None = None` lazy singleton
+  - [x] `_get_collection()` → calls `chromadb.PersistentClient(path="data/chroma")` then `get_or_create_collection(name=settings.CHROMA_COLLECTION_NAME, metadata={"hnsw:space": settings.CHROMA_DISTANCE_FN})`, caches globally, logs `chroma.open` with `collection=` field
+  - [x] `upsert(chunk_id: str, vector: list[float], metadata: dict, document: str) -> None` — calls `collection.upsert(ids=[chunk_id], embeddings=[vector], metadatas=[metadata], documents=[document])`
+  - [x] `query(vector: list[float], n_results: int) -> list[dict]` — calls `collection.query(query_embeddings=[vector], n_results=n_results, include=["metadatas","documents","distances"])` and returns flat list of result dicts
+  - [x] `count() -> int` — `collection.count()` (used in tests and health check)
+  - [x] All paths from `data/chroma/` — `Path("data/chroma")` like `store.py` uses `Path("data/metadata.db")`
 
-- [ ] Task 2: Create `scripts/embed_index.py` (AC1, AC3)
-  - [ ] Replace `raise NotImplementedError(...)` with real implementation
-  - [ ] Call `store.init_db()`, `store.get_all_chunks()`
-  - [ ] For each `ChunkRecord`: call `encoder.encode(chunk.chunk_text, mode="passage")` → `chroma.upsert(chunk.chunk_id, vector, metadata, chunk.chunk_text)`
-  - [ ] Metadata dict to pass to Chroma: `{"source_file_id": ..., "filename": ..., "page_number": ..., "chunk_index": ..., "web_view_link": ...}` — all fields needed by retriever (Story 4.1)
-  - [ ] Log `embed.start` with `chunk_count=`, `embed.done` with `chunk_count=`, `embed.chunk` per chunk with `chunk_id=` and `filename=`
-  - [ ] Structlog + lock already set up in stub — preserve that scaffolding
+- [x] Task 2: Create `scripts/embed_index.py` (AC1, AC3)
+  - [x] Replace `raise NotImplementedError(...)` with real implementation
+  - [x] Call `store.init_db()`, `store.get_all_chunks()`
+  - [x] For each `ChunkRecord`: call `encoder.encode(chunk.chunk_text, mode="passage")` → `chroma.upsert(chunk.chunk_id, vector, metadata, chunk.chunk_text)`
+  - [x] Metadata dict to pass to Chroma: `{"source_file_id": ..., "filename": ..., "page_number": ..., "chunk_index": ..., "web_view_link": ...}` — all fields needed by retriever (Story 4.1)
+  - [x] Log `embed.start` with `chunk_count=`, `embed.done` with `chunk_count=`, `embed.chunk` per chunk with `chunk_id=` and `filename=`
+  - [x] Structlog + lock already set up in stub — preserve that scaffolding
 
-- [ ] Task 3: Create `tests/test_chroma.py` (AC2, AC3, AC5)
-  - [ ] Use `tmp_path` fixture for isolated Chroma directory per test — patch `rag_nord.index.chroma._collection = None` in autouse fixture
-  - [ ] Test collection created with correct cosine metadata
-  - [ ] Test upsert + count roundtrip
-  - [ ] Test upsert idempotency (same chunk_id upserted twice → count stays 1)
-  - [ ] Test query returns results sorted by distance
-  - [ ] Test `CHROMA_COLLECTION_NAME` is read from settings (never hardcoded)
-  - [ ] Test `CHROMA_DISTANCE_FN` is read from settings
+- [x] Task 3: Create `tests/test_chroma.py` (AC2, AC3, AC5)
+  - [x] Use `tmp_path` fixture for isolated Chroma directory per test — patch `rag_nord.index.chroma._collection = None` in autouse fixture
+  - [x] Test collection created with correct cosine metadata
+  - [x] Test upsert + count roundtrip
+  - [x] Test upsert idempotency (same chunk_id upserted twice → count stays 1)
+  - [x] Test query returns results sorted by distance
+  - [x] Test `CHROMA_COLLECTION_NAME` is read from settings (never hardcoded)
+  - [x] Test `CHROMA_DISTANCE_FN` is read from settings
 
-- [ ] Task 4: Create `tests/test_embed_index.py` (AC1, AC3)
-  - [ ] Mock `store.get_all_chunks()`, `encoder.encode()`, `chroma.upsert()`
-  - [ ] Test every chunk from SQLite is embedded and upserted
-  - [ ] Test embed_index respects ingest lock (cannot run twice concurrently)
-  - [ ] Test empty SQLite (no chunks) → no upsert calls, no crash
-  - [ ] Test structlog events: `embed.start`, `embed.chunk`, `embed.done`
+- [x] Task 4: Create `tests/test_embed_index.py` (AC1, AC3)
+  - [x] Mock `store.get_all_chunks()`, `encoder.encode()`, `chroma.upsert()`
+  - [x] Test every chunk from SQLite is embedded and upserted
+  - [x] Test embed_index respects ingest lock (cannot run twice concurrently)
+  - [x] Test empty SQLite (no chunks) → no upsert calls, no crash
+  - [x] Test structlog events: `embed.start`, `embed.chunk`, `embed.done`
 
-- [ ] Task 5: Update `README.md` — Configuration Reference table (AC6)
-  - [ ] Add or extend `Configuration Reference` section with the pipeline runbook table
+- [x] Task 5: Update `README.md` — Configuration Reference table (AC6)
+  - [x] Add or extend `Configuration Reference` section with the pipeline runbook table
 
 ## Dev Notes
 
@@ -289,10 +289,46 @@ rag_nord/
 
 ### Agent Model Used
 
-Claude Sonnet 4.6 (claude-sonnet-4.6) — bmad-create-story
+Claude Sonnet 4.6 (claude-sonnet-4.6) — bmad-dev-story
 
 ### Debug Log References
 
 ### Completion Notes List
 
+- Task 0: Added `chunk_text TEXT NOT NULL DEFAULT ''` to chunks schema with idempotent ALTER TABLE migration. Updated `ChunkRecord` dataclass, `upsert_chunk()`, and added `get_all_chunks()`. Updated `chunker.py` to populate `chunk_text`. Fixed all existing test helpers in `test_store.py`, `test_chunker.py`, `test_convert_and_chunk.py`, `test_dedup.py`.
+- Task 1: Created `rag_nord/index/chroma.py` — lazy `_collection` singleton, `_get_collection()`, `upsert()`, `query()`, `count()`. Reads collection name and distance fn exclusively from settings.
+- Task 2: Replaced `NotImplementedError` stub in `scripts/embed_index.py` with full implementation — `run()` fetches all chunks, encodes each with `mode="passage"`, upserts to Chroma with citation metadata and raw document text.
+- Task 3: Created `tests/test_chroma.py` — 17 tests using real Chroma with `tmp_path` isolation.
+- Task 4: Created `tests/test_embed_index.py` — 12 tests with fully mocked store/encoder/chroma.
+- Task 5: Added Pipeline Runbook table to `README.md` Configuration Reference section.
+- All 219 tests pass (up from 184).
+
 ### File List
+
+- `rag_nord/metadata/store.py` — added `chunk_text` field to `ChunkRecord`, updated `init_db()` schema + migration, `upsert_chunk()`, added `get_all_chunks()`
+- `rag_nord/ingestion/chunker.py` — added `chunk_text=text` to `ChunkRecord` construction
+- `rag_nord/index/chroma.py` — NEW: Chroma collection wrapper
+- `scripts/embed_index.py` — replaced NotImplementedError stub with full implementation
+- `tests/test_chroma.py` — NEW: 17 tests for chroma.py
+- `tests/test_embed_index.py` — NEW: 12 tests for embed_index.py
+- `tests/test_store.py` — updated `make_chunk()` and `test_chunks_columns`, added `TestGetAllChunks`
+- `tests/test_chunker.py` — added `chunk_text` assertion to `test_short_text_produces_one_chunk`
+- `tests/test_convert_and_chunk.py` — updated 3 `ChunkRecord` constructions to include `chunk_text`
+- `tests/test_dedup.py` — updated 3 `ChunkRecord` constructions to include `chunk_text`
+- `README.md` — added Pipeline Runbook table to Configuration Reference section
+
+### Review Findings
+
+- [x] [Review][Patch] Migration `except Exception: pass` swallows real DB errors — fix: catch only `sqlite3.OperationalError`, re-raise unless message contains `"duplicate column name"` [`rag_nord/metadata/store.py` lines 79–83]
+- [x] [Review][Patch] `page_number=None` passed raw to Chroma metadata for Google Docs chunks — Chroma API requires `str|int|float|bool`; fix: `chunk.page_number if chunk.page_number is not None else -1` [`scripts/embed_index.py` run()]
+- [x] [Review][Patch] Missing ingest-lock concurrency test — spec (Task 4) explicitly requires "Test embed_index respects ingest lock (cannot run twice concurrently)" but `test_embed_index.py` has no such test [`tests/test_embed_index.py`]
+- [x] [Review][Defer] `get_all_chunks()` loads entire corpus into memory with `fetchall()` — for large corpora this will OOM; fix is to yield rows in batches [`rag_nord/metadata/store.py` get_all_chunks()] — deferred, acceptable for current corpus size
+- [x] [Review][Defer] Migrated rows get `chunk_text=''`; empty text produces embeddings of only the passage prefix — add a skip/warn guard in `run()` for empty chunk_text [`rag_nord/metadata/store.py` migration, `scripts/embed_index.py`] — deferred, production DB currently has 0 chunks
+- [x] [Review][Defer] `_collection` lazy singleton has no threading lock — two simultaneous callers can open two `PersistentClient` instances on the same directory [`rag_nord/index/chroma.py` lines 24–35] — deferred, current use is single-threaded; revisit in Story 4 (query API)
+- [x] [Review][Defer] `CHROMA_DIR = Path("data/chroma")` is CWD-relative — running from a non-project-root directory silently creates a shadow collection [`rag_nord/index/chroma.py` line 18] — deferred, pre-existing pattern from `store.py` DB_PATH
+- [x] [Review][Defer] `encoder.encode()` failure mid-loop leaves Chroma partially indexed with no recovery path — no per-chunk error isolation or embedded-flag in SQLite [`scripts/embed_index.py` lines 22–36] — deferred, re-run is idempotent via upsert
+- [x] [Review][Defer] `INSERT OR REPLACE` in `upsert_chunk()` deletes and reinserts rows, would cascade-delete any FK-dependent table — should use `INSERT … ON CONFLICT DO UPDATE` [`rag_nord/metadata/store.py` upsert_chunk] — deferred, pre-existing; no FK-dependent table exists yet
+- [x] [Review][Defer] `store.init_db()` called outside lock in `main()` rather than inside `run()` — spec Task 2 says `run()` should call `init_db()`; current placement is before the lock but store already auto-inits at import [`scripts/embed_index.py`] — deferred, functionally equivalent due to module-level init_db()
+- [x] [Review][Defer] `query()` silently returns fewer results than `n_results` when collection size < n_results with no signal to caller [`rag_nord/index/chroma.py` query()] — deferred, Story 4 retriever can handle variable-length results
+- [x] [Review][Defer] `chunk_text` has no upper-bound size guard before SQLite write — deferred, chunker's sliding window bounds tokens; direct DB writes are internal only
+- [x] [Review][Defer] `_model` singleton in `encoder.py` has the same TOCTOU threading race — deferred, pre-existing issue not introduced by this story
