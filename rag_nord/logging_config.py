@@ -9,24 +9,29 @@ Usage in ingest scripts:
 """
 from __future__ import annotations
 
+import logging
+import threading
+
 import structlog
 
 _configured = False
+_lock = threading.Lock()
 
 
-def configure_structlog() -> None:
-    """Configure structlog for JSON output. Idempotent — safe to call multiple times."""
+def configure_structlog(log_level: int = logging.INFO) -> None:
+    """Configure structlog for JSON output. Idempotent and thread-safe."""
     global _configured
-    if _configured:
-        return
-    structlog.configure(
-        processors=[
-            structlog.stdlib.add_log_level,
-            structlog.processors.TimeStamper(fmt="iso"),
-            structlog.processors.JSONRenderer(),
-        ],
-        wrapper_class=structlog.make_filtering_bound_logger(0),
-        context_class=dict,
-        logger_factory=structlog.PrintLoggerFactory(),
-    )
-    _configured = True
+    with _lock:
+        if _configured:
+            return
+        structlog.configure(
+            processors=[
+                structlog.stdlib.add_log_level,
+                structlog.processors.TimeStamper(fmt="iso"),
+                structlog.processors.JSONRenderer(),
+            ],
+            wrapper_class=structlog.make_filtering_bound_logger(log_level),
+            context_class=dict,
+            logger_factory=structlog.PrintLoggerFactory(),
+        )
+        _configured = True

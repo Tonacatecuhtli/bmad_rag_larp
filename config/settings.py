@@ -5,7 +5,11 @@ All modules must import config via:
 
 Never use os.environ.get() directly anywhere else in the codebase.
 """
-from pydantic import model_validator
+import logging
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -28,16 +32,29 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL: str = "intfloat/multilingual-e5-large"
 
     # ── Retrieval ────────────────────────────────────────────────────────────
-    RETRIEVAL_TOP_K: int = 10
+    RETRIEVAL_TOP_K: int = Field(default=10, gt=0)
     PROMPT_TEMPLATE_PATH: str = "config/prompts/default.jinja2"
 
     # ── Vector Store ─────────────────────────────────────────────────────────
     # Must be cosine — L2 on normalized e5-large vectors produces wrong ranking silently
-    CHROMA_DISTANCE_FN: str = "cosine"
+    CHROMA_DISTANCE_FN: Literal["cosine", "l2", "ip"] = "cosine"
     CHROMA_COLLECTION_NAME: str = "rag_nord"
 
     # ── OCR ──────────────────────────────────────────────────────────────────
     TESSERACT_LANG: str = "deu"
+
+    # ── Logging ──────────────────────────────────────────────────────────────
+    LOG_LEVEL: str = "INFO"
+
+    @field_validator("PROMPT_TEMPLATE_PATH")
+    @classmethod
+    def validate_prompt_template_exists(cls, v: str) -> str:
+        if not Path(v).exists():
+            raise ValueError(
+                f"Prompt template not found: '{v}'. "
+                "Ensure the file exists at the path relative to the project root."
+            )
+        return v
 
     @model_validator(mode="after")
     def validate_tesseract_language(self) -> "Settings":
@@ -45,6 +62,7 @@ class Settings(BaseSettings):
 
         Tesseract silently falls back to English if the language pack is missing,
         producing garbage OCR output with no error. Fail fast at startup instead.
+        Supports multi-language syntax (e.g. 'deu+eng') — each code is checked individually.
         """
         import pytesseract
         from pytesseract import TesseractNotFoundError
@@ -56,12 +74,16 @@ class Settings(BaseSettings):
                 "Tesseract OCR binary not found. "
                 "Run: brew install tesseract tesseract-lang"
             )
-        if self.TESSERACT_LANG not in available:
-            raise ValueError(
-                f"Tesseract language '{self.TESSERACT_LANG}' is not installed. "
-                f"Run: brew install tesseract tesseract-lang\n"
-                f"Available languages: {available}"
-            )
+        except Exception as e:
+            raise ValueError(f"Tesseract language check failed: {e}") from e
+
+        for lang in self.TESSERACT_LANG.split("+"):
+            if lang not in available:
+                raise ValueError(
+                    f"Tesseract language '{lang}' is not installed. "
+                    f"Run: brew install tesseract tesseract-lang\n"
+                    f"Available languages: {available}"
+                )
         return self
 
 

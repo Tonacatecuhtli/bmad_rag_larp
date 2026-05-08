@@ -45,9 +45,9 @@ development_status:
 
   # ── Epic 1: Project Foundation & Developer Setup ──────────────────────────
   epic-1: in-progress
-  1-1-project-scaffold-and-tooling: review
-  last_updated: 2026-05-06
-  1-2-configuration-module-and-environment-validation: review
+  1-1-project-scaffold-and-tooling: done
+  last_updated: 2026-05-08
+  1-2-configuration-module-and-environment-validation: done
   epic-1-retrospective: optional
 
   # ── Epic 2: Corpus Ingestion Pipeline ─────────────────────────────────────

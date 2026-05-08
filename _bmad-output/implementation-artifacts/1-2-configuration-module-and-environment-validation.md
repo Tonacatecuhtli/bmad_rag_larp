@@ -1,6 +1,6 @@
 # Story 1.2: Configuration Module & Environment Validation
 
-Status: review
+Status: done
 
 <!-- Note: Validation is optional. Run validate-create-story for quality check before dev-story. -->
 
@@ -248,6 +248,26 @@ claude-sonnet-4.6
 - ✅ `README.md`: Configuration Reference section replaced with full 10-var table + setup note
 - ✅ `tests/test_settings.py`: 16 tests across 5 test classes — all pass (missing vars, defaults, env overrides, Tesseract validator, Jinja2 template)
 - ✅ System dependency installed: `brew install tesseract tesseract-lang`
+
+### Review Findings
+
+- [x] [Review][Decision] Settings singleton exit-code guarantee vs test pattern — Resolved: accepted as-is. Unhandled `ValidationError` naturally exits code 1 in all script contexts; AC satisfied.
+- [x] [Review][Decision] structlog log level set to `0` (ALL) — Resolved: added `LOG_LEVEL: str = "INFO"` env var to Settings; `configure_structlog` now accepts `log_level: int` parameter defaulting to `logging.INFO`.
+- [x] [Review][Patch] Unhandled non-`TesseractNotFoundError` exceptions in validator — Fixed: widened except clause to `except Exception as e` [`config/settings.py`].
+- [x] [Review][Patch] `TESSERACT_LANG` multi-language syntax (`deu+eng`) causes false startup failure — Fixed: validator now splits on `"+"` and checks each code individually [`config/settings.py`].
+- [x] [Review][Patch] `CHROMA_DISTANCE_FN` not validated against allowed values — Fixed: changed type to `Literal["cosine", "l2", "ip"]` [`config/settings.py`].
+- [x] [Review][Patch] `chromadb>=0.5.0` has no upper bound despite inline warning about breaking 1.x API changes — Fixed: pinned to `chromadb>=0.5.0,<2.0.0` [`requirements.txt`].
+- [x] [Review][Patch] `PROMPT_TEMPLATE_PATH` not validated at startup — Fixed: added `@field_validator` that checks `Path(v).exists()` [`config/settings.py`].
+- [x] [Review][Patch] `RETRIEVAL_TOP_K` accepts `0` or negative values — Fixed: changed to `Field(default=10, gt=0)` [`config/settings.py`].
+- [x] [Review][Patch] `configure_structlog` has a thread-safety race on `_configured` — Fixed: guarded with `threading.Lock` [`rag_nord/logging_config.py`].
+- [x] [Review][Defer] `DRIVE_CREDENTIALS_FILE` existence not validated at startup [`config/settings.py:22`] — deferred, pre-existing; Drive auth validation is story 2-1's concern.
+- [x] [Review][Defer] `OLLAMA_REQUEST_TIMEOUT` not wired to any call site in this diff [`config/settings.py:27`] — deferred, pre-existing; will be applied in the query/API story.
+- [x] [Review][Defer] `.env` path resolved relative to CWD — running scripts from non-root directory silently skips `.env` [`config/settings.py:14`] — deferred, pre-existing; Makefile always runs from project root.
+- [x] [Review][Defer] `pytesseract.get_languages()` result is process-wide cached via `@run_once` — test isolation for Tesseract validator is incomplete when monkeypatching — deferred, pre-existing; test infra concern for a future hardening pass.
+- [x] [Review][Defer] `DRIVE_CREDENTIALS_FILE` existence not validated at startup [`config/settings.py:22`] — deferred, pre-existing; Drive auth validation is story 2-1's concern.
+- [x] [Review][Defer] `OLLAMA_REQUEST_TIMEOUT` not wired to any call site in this diff [`config/settings.py:27`] — deferred, pre-existing; will be applied in the query/API story.
+- [x] [Review][Defer] `.env` path resolved relative to CWD — running scripts from non-root directory silently skips `.env` [`config/settings.py:14`] — deferred, pre-existing; Makefile always runs from project root.
+- [x] [Review][Defer] `pytesseract.get_languages()` result is process-wide cached via `@run_once` — test isolation for Tesseract validator is incomplete when monkeypatching — deferred, pre-existing; test infra concern.
 
 ### File List
 

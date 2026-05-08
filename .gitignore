@@ -18,14 +18,13 @@ build/
 # Secrets & credentials
 *.env
 .env*
+!.env.example
 credentials.json
 token.json
 
 # Project data (corpus files, vector index, SQLite DB — never commit)
-data/corpus/
-data/chroma/
-data/metadata.db
-data/.ingest.lock
+data/*
+!data/.gitkeep
 
 # macOS
 .DS_Store

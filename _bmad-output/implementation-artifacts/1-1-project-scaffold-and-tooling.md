@@ -1,6 +1,6 @@
 # Story 1.1: Project Scaffold & Tooling
 
-Status: review
+Status: done
 
 <!-- Note: Validation is optional. Run validate-create-story for quality check before dev-story. -->
 
@@ -317,6 +317,11 @@ claude-sonnet-4.6
 - ✅ .gitignore: expanded existing file with data/corpus/, data/chroma/, data/metadata.db, data/.ingest.lock, *.pyd
 - ✅ Makefile: 5 targets (help default, ingest chains 3 scripts with &&, serve, test, eval)
 - ✅ README.md stub: Prerequisites, Quick Start (6 steps), Configuration Reference placeholder
+
+### Review Findings
+
+- [x] [Review][Patch] `data/` not blanket-gitignored — only named subdirs excluded; future files added directly in `data/` root would be committed [`.gitignore`] — Fixed: replaced individual entries with `data/*` + `!data/.gitkeep`.
+- [x] [Review][Patch] `.env*` gitignore pattern blocks `git add .env.example` — `.env.example` is only tracked because it was force-added; a fresh `git add .env.example` would be rejected [`.gitignore`] — Fixed: added `!.env.example` negation rule.
 
 ### File List
 
