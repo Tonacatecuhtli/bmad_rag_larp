@@ -62,6 +62,8 @@ class TestRunPipeline:
                                           return_value=MagicMock()),
             "get_active_files": patch.object(script_mod.store, "get_active_files",
                                              return_value=active_files),
+            "dedup_files": patch.object(script_mod.dedup, "dedup_files",
+                                        side_effect=lambda files: files),
             "extract_file": patch.object(script_mod.extractor, "extract_file",
                                          return_value=extraction),
             "is_content_unchanged": patch.object(script_mod.dedup,
@@ -78,7 +80,8 @@ class TestRunPipeline:
     def test_calls_build_service(self):
         patches = self._patch_all()
         with patches["build_service"] as mock_svc, \
-             patches["get_active_files"], patches["extract_file"], \
+             patches["get_active_files"], patches["dedup_files"], \
+             patches["extract_file"], \
              patches["is_content_unchanged"], patches["chunk_document"], \
              patches["upsert_chunk"], patches["acquire_ingest_lock"], \
              patches["configure_structlog"]:
@@ -91,6 +94,7 @@ class TestRunPipeline:
                                    extraction=_make_extraction())
         with patches["build_service"], \
              patches["get_active_files"], \
+             patches["dedup_files"], \
              patches["extract_file"] as mock_extract, \
              patches["is_content_unchanged"], \
              patches["chunk_document"], \
@@ -104,6 +108,7 @@ class TestRunPipeline:
         with patch.object(script_mod, "build_service", return_value=MagicMock()), \
              patch.object(script_mod.store, "get_active_files",
                           return_value=[_make_record()]), \
+             patch.object(script_mod.dedup, "dedup_files", side_effect=lambda f: f), \
              patch.object(script_mod.extractor, "extract_file", return_value=None), \
              patch.object(script_mod.dedup, "is_content_unchanged"), \
              patch.object(script_mod.chunker, "chunk_document") as mock_chunk, \
@@ -116,6 +121,7 @@ class TestRunPipeline:
     def test_skips_chunking_when_content_unchanged(self):
         patches = self._patch_all(content_unchanged=True)
         with patches["build_service"], patches["get_active_files"], \
+             patches["dedup_files"], \
              patches["extract_file"], patches["is_content_unchanged"], \
              patches["chunk_document"] as mock_chunk, \
              patches["upsert_chunk"], patches["acquire_ingest_lock"], \
@@ -137,6 +143,7 @@ class TestRunPipeline:
         ]
         patches = self._patch_all(chunks=chunks)
         with patches["build_service"], patches["get_active_files"], \
+             patches["dedup_files"], \
              patches["extract_file"], patches["is_content_unchanged"], \
              patches["chunk_document"], \
              patches["upsert_chunk"] as mock_upsert, \
@@ -148,6 +155,7 @@ class TestRunPipeline:
         extraction = _make_extraction(content_hash="specific-hash-xyz")
         patches = self._patch_all(extraction=extraction)
         with patches["build_service"], patches["get_active_files"], \
+             patches["dedup_files"], \
              patches["extract_file"], \
              patches["is_content_unchanged"] as mock_dedup, \
              patches["chunk_document"], patches["upsert_chunk"], \
@@ -171,7 +179,8 @@ class TestLockWiring:
         with patch.object(script_mod, "acquire_ingest_lock") as mock_lock, \
              patch.object(script_mod, "configure_structlog"), \
              patch.object(script_mod, "build_service", return_value=MagicMock()), \
-             patch.object(script_mod.store, "get_active_files", return_value=[]):
+             patch.object(script_mod.store, "get_active_files", return_value=[]), \
+             patch.object(script_mod.dedup, "dedup_files", side_effect=lambda f: f):
             mock_lock.return_value = nullcontext()
             script_mod.run()
         mock_lock.assert_called_once()
@@ -181,7 +190,8 @@ class TestLockWiring:
         with patch.object(script_mod, "acquire_ingest_lock", return_value=nullcontext()), \
              patch.object(script_mod, "configure_structlog") as mock_configure, \
              patch.object(script_mod, "build_service", return_value=MagicMock()), \
-             patch.object(script_mod.store, "get_active_files", return_value=[]):
+             patch.object(script_mod.store, "get_active_files", return_value=[]), \
+             patch.object(script_mod.dedup, "dedup_files", side_effect=lambda f: f):
             script_mod.run()
         mock_configure.assert_called_once()
 
@@ -212,6 +222,7 @@ class TestPerFileErrorIsolation:
              patch.object(script_mod, "configure_structlog"), \
              patch.object(script_mod, "build_service", return_value=MagicMock()), \
              patch.object(script_mod.store, "get_active_files", return_value=records), \
+             patch.object(script_mod.dedup, "dedup_files", side_effect=lambda f: f), \
              patch.object(script_mod.extractor, "extract_file",
                           side_effect=extract_side_effect), \
              patch.object(script_mod.dedup, "is_content_unchanged", return_value=False), \
@@ -229,6 +240,7 @@ class TestPerFileErrorIsolation:
              patch.object(script_mod, "configure_structlog"), \
              patch.object(script_mod, "build_service", return_value=MagicMock()), \
              patch.object(script_mod.store, "get_active_files", return_value=records), \
+             patch.object(script_mod.dedup, "dedup_files", side_effect=lambda f: f), \
              patch.object(script_mod.extractor, "extract_file",
                           side_effect=RuntimeError("boom")), \
              patch.object(script_mod.log, "error") as mock_log_error:
@@ -247,6 +259,7 @@ class TestPerFileErrorIsolation:
              patch.object(script_mod, "build_service", return_value=MagicMock()), \
              patch.object(script_mod.store, "get_active_files",
                           return_value=[_make_record()]), \
+             patch.object(script_mod.dedup, "dedup_files", side_effect=lambda f: f), \
              patch.object(script_mod.extractor, "extract_file",
                           return_value=_make_extraction()), \
              patch.object(script_mod.dedup, "is_content_unchanged", return_value=False), \

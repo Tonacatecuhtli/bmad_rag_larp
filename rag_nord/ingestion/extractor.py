@@ -147,8 +147,19 @@ def extract_file(record: FileRecord, service=None) -> Optional[ExtractionResult]
         full_text = "\n".join(p.text for p in pages)
         content_hash = hashlib.sha256(full_text.encode()).hexdigest()
 
+        if not pages:
+            log.warning(
+                "extractor.file_empty",
+                status="skipped",
+                filename=record.filename,
+                source_file_id=record.source_file_id,
+                reason="no pages extracted",
+            )
+            return None
+
         ocr_pages = [p for p in pages if p.ocr_used]
         ocr_flagged = False
+        avg_conf: float = 0.0
         if ocr_pages:
             avg_conf = sum(p.ocr_confidence or 0.0 for p in ocr_pages) / len(ocr_pages)
             ocr_flagged = avg_conf < OCR_CONFIDENCE_THRESHOLD
@@ -161,14 +172,16 @@ def extract_file(record: FileRecord, service=None) -> Optional[ExtractionResult]
             ocr_flagged=ocr_flagged,
         )
         status = "ocr_flagged" if ocr_flagged else "success"
-        log.info(
-            "extractor.file_done",
+        log_kwargs = dict(
             status=status,
             filename=record.filename,
             source_file_id=record.source_file_id,
             page_count=len(pages),
             ocr_flagged=ocr_flagged,
         )
+        if ocr_flagged:
+            log_kwargs["reason"] = f"avg_ocr_confidence={avg_conf:.1f} below threshold={OCR_CONFIDENCE_THRESHOLD}"
+        log.info("extractor.file_done", **log_kwargs)
         return result
 
     except Exception as exc:
@@ -179,4 +192,12 @@ def extract_file(record: FileRecord, service=None) -> Optional[ExtractionResult]
             source_file_id=getattr(record, "source_file_id", "unknown"),
             reason=str(exc),
         )
+        # Remove any partially-written cached file so the next run re-downloads
+        try:
+            if record.mime_type in _SUFFIX:
+                dest = CORPUS_DIR / f"{record.source_file_id}{_SUFFIX[record.mime_type]}"
+                if dest.exists():
+                    dest.unlink()
+        except Exception:
+            pass
         return None

@@ -2,10 +2,14 @@
 
 Produces raw text chunks only; never adds "passage: " prefix.
 Never touches SQLite — callers call store.upsert_chunk() with the results.
+
+Note: each chunk's ``content_hash`` stores the SHA-256 of the full source
+document text (from ExtractionResult.content_hash), NOT a per-chunk hash.
+This allows ``dedup.is_content_unchanged()`` to detect re-ingestion of
+unchanged documents by querying ``chunk_exists_with_hash()``.
 """
 from __future__ import annotations
 
-import hashlib
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -16,6 +20,10 @@ from rag_nord.metadata.store import ChunkRecord, FileRecord
 
 CHUNK_TOKENS = 400
 OVERLAP_TOKENS = 50
+assert OVERLAP_TOKENS < CHUNK_TOKENS, (
+    f"OVERLAP_TOKENS ({OVERLAP_TOKENS}) must be < CHUNK_TOKENS ({CHUNK_TOKENS}) "
+    "or the chunker will loop forever"
+)
 
 
 # ── Tokenizer ─────────────────────────────────────────────────────────────────
@@ -68,7 +76,7 @@ def chunk_document(
             page_number=page_num,
             chunk_index=chunk_index,
             token_count=len(window),
-            content_hash=hashlib.sha256(text.encode()).hexdigest(),
+            content_hash=result.content_hash,
             ingest_timestamp=datetime.now(timezone.utc).isoformat(),
         ))
         idx += step

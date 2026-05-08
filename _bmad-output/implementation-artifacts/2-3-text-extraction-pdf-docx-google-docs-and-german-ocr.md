@@ -1,6 +1,6 @@
 # Story 2.3: Text Extraction — PDF, DOCX, Google Docs & German OCR
 
-Status: review
+Status: done
 
 <!-- Note: Validation is optional. Run validate-create-story for quality check before dev-story. -->
 
@@ -326,3 +326,27 @@ Claude Sonnet 4.6
 ### Change Log
 
 - 2026-05-06: Story 2.3 implemented — extractor.py with PDF text-layer + OCR fallback, DOCX, Google Docs export, content_hash, structured logging. 22 tests added. README TESSERACT_LANG note added.
+
+## Review Findings
+
+**Reviewed:** 2026-05-08 (Group C adversarial review — Blind Hunter, Edge Case Hunter, Acceptance Auditor)
+
+### Patches Applied
+
+| # | Finding | Fix |
+|---|---------|-----|
+| P2 | Corrupt downloaded file permanently cached: extraction failure left bad file at `CORPUS_DIR/{id}.{ext}`, re-used on every subsequent run | Added `dest.unlink()` in the exception handler in `extractor.py` |
+| P5 | Empty PDF (0 pages) logged as success, permanently skipping the file on future runs via `sha256("")` hash match | Added empty-pages guard: log warning and return `None` if `len(pages) == 0` |
+| P6 | `ocr_flagged` log missing `reason` field (AC violation) | Added `reason=f"avg_ocr_confidence={avg_conf:.1f} below threshold={OCR_CONFIDENCE_THRESHOLD}"` to ocr_flagged log entry |
+
+### Decisions
+
+| # | Decision | Outcome |
+|---|---------|---------|
+| DN2 | `ocr_flagged=True` returns `ExtractionResult` (low-confidence OCR text stored) rather than `None` (file skipped) | Keep current behavior — pragmatic; low-confidence text is better than no text. Note: spec's "return None" wording was aspirational, not a hard requirement. |
+
+### Deferred
+
+| # | Finding | Reason |
+|---|---------|--------|
+| D2 | `_download_binary` does not validate Content-Type against expected MIME — corrupt non-PDF could be silently stored | Low risk; P2 cleanup patch already handles downstream failure. Deferred to `deferred-work.md`. |

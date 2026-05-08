@@ -205,21 +205,30 @@ def test_cross_page_chunk_gets_first_word_page():
 
 # ── content_hash ──────────────────────────────────────────────────────────────
 
-def test_content_hash_is_sha256_of_chunk_text():
+def test_content_hash_is_doc_level_hash():
+    """All chunks carry the source document hash, not a per-chunk hash.
+
+    This allows dedup.is_content_unchanged() to detect re-ingestion of
+    unchanged documents by comparing against the stored chunk content_hash.
+    """
     text = "Hallo Welt Regelwerk"
     pages = [PageText(page_number=1, text=text)]
     result = _make_result(pages)
     chunks = chunk_document(result, _make_record())
-    expected = hashlib.sha256(text.encode()).hexdigest()
-    assert chunks[0].content_hash == expected
+    # Must equal the document-level hash carried on ExtractionResult
+    assert chunks[0].content_hash == result.content_hash
+    # Must NOT equal the old per-chunk sha256
+    assert chunks[0].content_hash != hashlib.sha256(text.encode()).hexdigest()
 
 
-def test_different_chunks_have_different_hashes():
+def test_all_chunks_share_doc_hash():
+    """Multi-chunk documents: every chunk carries the same document hash."""
     words = _words(460)
     pages = [PageText(page_number=1, text=words)]
     result = _make_result(pages)
     chunks = chunk_document(result, _make_record())
-    assert chunks[0].content_hash != chunks[1].content_hash
+    assert len(chunks) > 1, "test requires multiple chunks"
+    assert all(c.content_hash == result.content_hash for c in chunks)
 
 
 # ── No "passage: " prefix ─────────────────────────────────────────────────────
@@ -236,9 +245,11 @@ def test_content_hash_not_of_prefixed_text():
     pages = [PageText(page_number=1, text=text)]
     result = _make_result(pages)
     chunks = chunk_document(result, _make_record())
-    # Hash must NOT be the hash of "passage: Hallo Welt"
+    # Hash must NOT be derived from a "passage: " prefixed string
     wrong_hash = hashlib.sha256(f"passage: {text}".encode()).hexdigest()
     assert chunks[0].content_hash != wrong_hash
+    # And it must equal the document-level hash
+    assert chunks[0].content_hash == result.content_hash
 
 
 # ── ingest_timestamp ──────────────────────────────────────────────────────────

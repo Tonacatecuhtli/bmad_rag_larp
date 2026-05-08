@@ -27,7 +27,15 @@ def acquire_ingest_lock():
     Always releases the lock in a finally block — safe against crashes.
     """
     LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
-    fd = LOCK_FILE.open("w")
+    try:
+        fd = LOCK_FILE.open("w")
+    except OSError as exc:
+        log.error(
+            "ingest.lock_open_failed",
+            status="error",
+            message=f"Cannot open lock file {LOCK_FILE}: {exc}",
+        )
+        sys.exit(1)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -41,5 +49,7 @@ def acquire_ingest_lock():
     try:
         yield
     finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        fd.close()
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            fd.close()

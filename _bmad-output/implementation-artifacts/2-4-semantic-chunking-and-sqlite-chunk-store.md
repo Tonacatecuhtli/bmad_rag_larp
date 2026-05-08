@@ -1,6 +1,6 @@
 # Story 2.4: Semantic Chunking & SQLite Chunk Store
 
-Status: review
+Status: done
 
 ## Story
 
@@ -320,3 +320,20 @@ Claude Sonnet 4.6
 ### Change Log
 
 - 2026-05-06: Story 2.4 implemented — chunker.py (400-word/50-overlap sliding window), convert_and_chunk.py pipeline wired, 30 tests added, 129/129 passing.
+
+## Review Findings
+
+**Reviewed:** 2026-05-08 (Group C adversarial review — Blind Hunter, Edge Case Hunter, Acceptance Auditor)
+
+### Patches Applied
+
+| # | Finding | Fix |
+|---|---------|-----|
+| P7 | `step = CHUNK_TOKENS - OVERLAP_TOKENS` — if `OVERLAP_TOKENS >= CHUNK_TOKENS` the chunker loops forever | Added module-level `assert OVERLAP_TOKENS < CHUNK_TOKENS` with descriptive message |
+| DN1→P8 | `is_content_unchanged` always returned False: `extractor.py` stored `sha256(doc_text)` in `ExtractionResult.content_hash` but `chunker.py` stored `sha256(chunk_text)` — hashes never matched | Changed `ChunkRecord.content_hash` to store `result.content_hash` (doc-level hash) instead of per-chunk hash. Tests updated to assert doc-hash behavior. |
+
+### Deferred
+
+| # | Finding | Reason |
+|---|---------|--------|
+| D3 | `chunk_document` does not validate that `result.pages` is non-empty before iterating | Covered by P5 (extractor returns `None` for 0-page docs); chunker would never receive empty pages in normal flow |

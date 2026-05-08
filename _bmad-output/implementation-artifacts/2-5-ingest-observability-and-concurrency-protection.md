@@ -1,6 +1,6 @@
 # Story 2.5: Ingest Observability & Concurrency Protection
 
-Status: review
+Status: done
 
 ## Story
 
@@ -314,3 +314,20 @@ None — clean implementation, no debugging needed.
 |------|--------|--------|
 | 2026-05-06 | Story created | bmad-create-story |
 | 2026-05-06 | Story implemented: lock, logging config, script updates, per-file error isolation, README | claude-sonnet-4.6 |
+
+## Review Findings
+
+**Reviewed:** 2026-05-08 (Group C adversarial review — Blind Hunter, Edge Case Hunter, Acceptance Auditor)
+
+### Patches Applied
+
+| # | Finding | Fix |
+|---|---------|-----|
+| P3 | `LOCK_FILE.open("w")` not wrapped — OSError (e.g. permissions) would propagate unhandled | Wrapped in `try/except OSError` with structured log + `sys.exit(1)` |
+| P4 | fd leak if `flock(LOCK_UN)` raises — `fd.close()` in `finally` would be skipped | Changed to nested `try/finally`: outer `finally` wraps `flock(LOCK_UN)` in its own `try`, inner `finally` always calls `fd.close()` |
+
+### Deferred
+
+| # | Finding | Reason |
+|---|---------|--------|
+| D4 | `LOCK_FILE` path is hardcoded (`data/.ingest.lock`) — not configurable via `Settings` | Low impact; lock file location is an ops detail. Deferred to `deferred-work.md`. |

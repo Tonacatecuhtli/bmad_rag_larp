@@ -1,6 +1,6 @@
 # Story 2.2: Format Priority & Content Deduplication
 
-Status: review
+Status: done
 
 <!-- Note: Validation is optional. Run validate-create-story for quality check before dev-story. -->
 
@@ -292,3 +292,19 @@ Clean implementation — no blockers.
 ### Change Log
 
 - 2026-05-06: Story 2.2 implemented — format priority & content deduplication (Claude Sonnet 4.6)
+
+## Review Findings
+
+**Reviewed:** 2026-05-08 (Group C adversarial review — Blind Hunter, Edge Case Hunter, Acceptance Auditor)
+
+### Patches Applied
+
+| # | Finding | Fix |
+|---|---------|-----|
+| P1 | `dedup.dedup_files()` imported but never called in `convert_and_chunk.py` — format-priority dedup completely dead | Added `active_files = dedup.dedup_files(active_files)` after `store.get_active_files()` in `scripts/convert_and_chunk.py` |
+
+### Deferred
+
+| # | Finding | Reason |
+|---|---------|--------|
+| D1 | `dedup_files` does not update `FileRecord.suppressed` in the DB — suppression only lives in-memory for a single run | Low risk for now; would require `store.suppress_file()` call. Deferred to `deferred-work.md`. |

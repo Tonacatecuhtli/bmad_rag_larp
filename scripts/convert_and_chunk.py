@@ -20,6 +20,7 @@ def run() -> None:
     with acquire_ingest_lock():
         service = build_service()
         active_files = store.get_active_files()
+        active_files = dedup.dedup_files(active_files)
         log.info("convert.start", file_count=len(active_files))
 
         for record in active_files:
