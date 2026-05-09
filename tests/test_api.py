@@ -1,0 +1,289 @@
+"""Tests for rag_nord/api/app.py.
+
+All external dependencies (encoder, chroma, retriever, generator, httpx/Ollama)
+are mocked — no real model, DB, or network call is made in these tests.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import httpx
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from rag_nord.api.app import _query_lock, app
+from rag_nord.query.retriever import RetrieveResult
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def _make_result(chunks=None, no_match=False) -> RetrieveResult:
+    return RetrieveResult(chunks=chunks or [], no_match=no_match)
+
+
+async def _fake_generate_happy(query, result):
+    """Yields a minimal happy-path SSE event sequence."""
+    yield {"type": "token", "content": "Die"}
+    yield {"type": "citation", "filename": "Codex.pdf", "page_start": 1,
+           "page_end": 1, "snippet": "...", "web_view_link": ""}
+    yield {"type": "done"}
+
+
+async def _fake_generate_no_match(query, result):
+    yield {"type": "token", "content": "Diese Information ist im Korpus nicht vorhanden."}
+    yield {"type": "done"}
+
+
+async def _collect_sse_events(response) -> list[dict]:
+    """Parse SSE data lines from a streaming httpx response."""
+    events = []
+    async for line in response.aiter_lines():
+        if line.startswith("data: "):
+            events.append(json.loads(line[6:]))
+    return events
+
+
+# ── Fixtures ──────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+async def client():
+    """Async httpx client with lifespan startup validator patched out."""
+    with patch("rag_nord.api.app._startup_validate", new_callable=AsyncMock):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as c:
+            yield c
+
+
+def _mock_ollama_client(model_name: str | None = None):
+    """Build a mock httpx.AsyncClient that returns a valid /api/tags response."""
+    from config.settings import settings
+
+    name = model_name if model_name is not None else settings.OLLAMA_MODEL
+    mock_resp = MagicMock()
+    mock_resp.raise_for_status = MagicMock()
+    mock_resp.json.return_value = {"models": [{"name": name}]}
+
+    mock_client = AsyncMock()
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=False)
+    mock_client.get = AsyncMock(return_value=mock_resp)
+    return mock_client
+
+
+# ── Task 3.2 — POST /api/query happy path ────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_query_happy_path_event_order(client):
+    with patch("rag_nord.api.app.retrieve", return_value=_make_result()):
+        with patch("rag_nord.api.app.generate", side_effect=_fake_generate_happy):
+            async with client.stream(
+                "POST", "/api/query", json={"query": "Was ist Magie?"}
+            ) as resp:
+                assert resp.status_code == 200
+                events = await _collect_sse_events(resp)
+
+    types = [e["type"] for e in events]
+    assert "token" in types
+    assert types.index("citation") > types.index("token")
+    assert types[-1] == "done"
+
+
+@pytest.mark.asyncio
+async def test_query_happy_path_token_content(client):
+    with patch("rag_nord.api.app.retrieve", return_value=_make_result()):
+        with patch("rag_nord.api.app.generate", side_effect=_fake_generate_happy):
+            async with client.stream(
+                "POST", "/api/query", json={"query": "Wer ist Gawan?"}
+            ) as resp:
+                events = await _collect_sse_events(resp)
+
+    token_events = [e for e in events if e["type"] == "token"]
+    assert token_events[0]["content"] == "Die"
+
+
+# ── Task 3.3 — Disconnect mid-stream ─────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_disconnect_stops_stream(client):
+    """When is_disconnected() returns True, the generator returns without error."""
+    disconnect_calls = {"n": 0}
+
+    async def _is_disconnected():
+        disconnect_calls["n"] += 1
+        # Return True on the second check (after first token)
+        return disconnect_calls["n"] >= 2
+
+    async def _slow_generate(query, result):
+        yield {"type": "token", "content": "Token1"}
+        yield {"type": "token", "content": "Token2"}
+        yield {"type": "token", "content": "Token3"}
+        yield {"type": "done"}
+
+    with patch("rag_nord.api.app.retrieve", return_value=_make_result()):
+        with patch("rag_nord.api.app.generate", side_effect=_slow_generate):
+            # Patch the request's is_disconnected method at the starlette layer
+            with patch(
+                "starlette.requests.Request.is_disconnected",
+                side_effect=_is_disconnected,
+            ):
+                async with client.stream(
+                    "POST", "/api/query", json={"query": "test"}
+                ) as resp:
+                    events = await _collect_sse_events(resp)
+
+    # Stream stops before "done" is emitted (disconnect after first token)
+    token_events = [e for e in events if e["type"] == "token"]
+    assert len(token_events) <= 1
+    assert not any(e["type"] == "done" for e in events)
+
+
+# ── Task 3.4 — Concurrency gate ──────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_concurrent_query_rejected(client):
+    """A second request while the lock is held returns HTTP 503."""
+    await _query_lock.acquire()
+    try:
+        resp = await client.post("/api/query", json={"query": "test"})
+        assert resp.status_code == 503
+        body = resp.json()
+        assert body["type"] == "error"
+        assert "busy" in body["message"].lower()
+    finally:
+        _query_lock.release()
+
+
+# ── Task 3.5 — GET /api/health healthy ───────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_health_healthy(client):
+    from config.settings import settings
+
+    with patch("rag_nord.api.app.httpx.AsyncClient", return_value=_mock_ollama_client()):
+        with patch("rag_nord.api.app.chroma.count", return_value=42):
+            resp = await client.get("/api/health")
+
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "ok"
+    assert data["ollama"] is True
+    assert data["chroma"] is True
+    assert data["embedding_model"] == settings.EMBEDDING_MODEL
+
+
+# ── Task 3.6 — GET /api/health degraded (Ollama down) ────────────────────────
+
+@pytest.mark.asyncio
+async def test_health_ollama_down(client):
+    mock_client = AsyncMock()
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=False)
+    mock_client.get = AsyncMock(side_effect=httpx.ConnectError("refused"))
+
+    with patch("rag_nord.api.app.httpx.AsyncClient", return_value=mock_client):
+        with patch("rag_nord.api.app.chroma.count", return_value=10):
+            resp = await client.get("/api/health")
+
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "degraded"
+    assert data["ollama"] is False
+    assert data["chroma"] is True
+
+
+# ── Task 3.7 — Empty query → 422 ─────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_query_empty_body_rejected(client):
+    """Missing 'query' field in body → 422 Unprocessable Entity."""
+    resp = await client.post("/api/query", json={})
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_query_missing_body_rejected(client):
+    """No body at all → 422."""
+    resp = await client.post("/api/query")
+    assert resp.status_code == 422
+
+
+# ── Task 3.8 — retrieve() raises ValueError → SSE error event ────────────────
+
+@pytest.mark.asyncio
+async def test_query_retrieve_error_yields_sse_error(client):
+    with patch(
+        "rag_nord.api.app.retrieve",
+        side_effect=ValueError("Query too long (9999 chars)"),
+    ):
+        async with client.stream(
+            "POST", "/api/query", json={"query": "test"}
+        ) as resp:
+            assert resp.status_code == 200
+            events = await _collect_sse_events(resp)
+
+    assert len(events) == 1
+    assert events[0]["type"] == "error"
+    assert "too long" in events[0]["message"]
+
+
+# ── Additional edge cases ─────────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_health_chroma_error(client):
+    """Chroma.count() raises → chroma: false, status: degraded."""
+    with patch("rag_nord.api.app.httpx.AsyncClient", return_value=_mock_ollama_client()):
+        with patch("rag_nord.api.app.chroma.count", side_effect=Exception("DB locked")):
+            resp = await client.get("/api/health")
+
+    data = resp.json()
+    assert data["status"] == "degraded"
+    assert data["chroma"] is False
+
+
+@pytest.mark.asyncio
+async def test_health_ollama_model_not_listed(client):
+    """Ollama reachable but model not in list → ollama: false."""
+    with patch("rag_nord.api.app.httpx.AsyncClient",
+               return_value=_mock_ollama_client(model_name="other-model:7b")):
+        with patch("rag_nord.api.app.chroma.count", return_value=10):
+            resp = await client.get("/api/health")
+
+    data = resp.json()
+    assert data["ollama"] is False
+    assert data["status"] == "degraded"
+
+
+# ── Patch findings ────────────────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_query_retrieve_unexpected_error_yields_sse_error(client):
+    """Non-ValueError from retrieve() must yield SSE error event, not crash the stream."""
+    with patch("rag_nord.api.app.retrieve", side_effect=RuntimeError("chroma unreachable")):
+        async with client.stream("POST", "/api/query", json={"query": "test"}) as resp:
+            assert resp.status_code == 200
+            events = await _collect_sse_events(resp)
+
+    assert len(events) == 1
+    assert events[0]["type"] == "error"
+    assert "chroma unreachable" in events[0]["message"]
+
+
+@pytest.mark.asyncio
+async def test_query_generate_error_yields_sse_error(client):
+    """Exception raised mid-stream in generate() must yield SSE error event."""
+    async def _failing_generate(query, result):
+        yield {"type": "token", "content": "partial"}
+        raise RuntimeError("ollama connection reset")
+
+    with patch("rag_nord.api.app.retrieve", return_value=_make_result()):
+        with patch("rag_nord.api.app.generate", side_effect=_failing_generate):
+            async with client.stream("POST", "/api/query", json={"query": "test"}) as resp:
+                assert resp.status_code == 200
+                events = await _collect_sse_events(resp)
+
+    error_events = [e for e in events if e["type"] == "error"]
+    assert len(error_events) == 1
+    assert "ollama connection reset" in error_events[0]["message"]

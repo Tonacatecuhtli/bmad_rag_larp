@@ -60,4 +60,11 @@
 - `_template_cache` module-level global not async-safe on concurrent cold-start coroutines — same race pattern as `_model` singleton in `encoder.py`; revisit in concurrency story 4-3 [`generator.py:29–41`]
 
 
+## Deferred from: code review of 4-3-fastapi-query-endpoint-and-startup-validation (2026-05-09)
+
+- Ollama model name exact-match may false-negative for tagless names — `"llama3"` vs `"llama3:latest"` causes startup abort and permanent `ollama: false` in health despite model being available [`app.py:83, 162`] — current model `gemma4:26b` is fully tagged; add `:latest` normalization if tagless names are needed
+- Abandoned `generate()` generator holds open Ollama HTTP connection until GC after client disconnect — `aclose()` scheduled at GC time, not eagerly; repeated disconnects can exhaust Ollama's connection pool [`app.py:145`] — inherent async generator lifecycle limitation; add explicit `aclose()` call on generator in a future hardening pass
+- Encoder absence invisible to `/api/health` — health endpoint checks only Ollama and Chroma; post-startup encoder failure (OOM eviction) goes undetected while `/api/query` silently fails [`app.py:155–178`] — add an encoder probe (e.g. `encoder.encode("ping", mode="query")`) to health in a future hardening pass
+- Queued disconnected client executes full `retrieve()`+`generate()` pipeline after lock is released — request that blocks on the lock, disconnects, then unblocks will run `retrieve()` before `is_disconnected()` is checked [`app.py:136`] — consequence of the concurrency gate design; check `is_disconnected()` before `retrieve()` in a future hardening pass
+
 - ~~`QUERY_MAX_LEN=2000` chars may exceed e5-large's 512-token limit for long German compound sentences — sentence-transformers silently truncates. Pre-existing from story 3.1 deferred work. Deferred — typical LARP queries are well under 512 tokens; add token-count guard in a future hardening pass.~~ **Addressed (2026-05-09):** `encoder.count_tokens()` added; `RetrieveResult.query_truncated` flag surfaced on every return path; `retriever.query_truncated` structlog warning emitted with `token_count` / `max_tokens` fields. Story 5.1 (UI) should check `result.query_truncated` and show a banner to the librarian (e.g. *"Deine Anfrage wurde gekürzt — versuche sie zu verkürzen"*).

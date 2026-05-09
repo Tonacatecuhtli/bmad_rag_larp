@@ -74,6 +74,11 @@ Which ingest steps must be re-run when a config variable changes:
 | `EMBEDDING_MODEL` | `embed_index.py` only — old vectors are incompatible with a new model's embedding space |
 | `CHROMA_COLLECTION_NAME` | `embed_index.py` only — a new empty collection is created |
 | `CHROMA_DISTANCE_FN` | `embed_index.py` only — existing collection must be rebuilt with the new distance function |
+| `OLLAMA_MODEL` | Restart server only — no re-index needed (`ollama pull <model>` first) |
+| `RETRIEVAL_TOP_K` | Restart server only — no re-index needed |
+| `PROMPT_TEMPLATE_PATH` | Restart server only — no re-index needed |
+| `OLLAMA_REQUEST_TIMEOUT` | Restart server only — no re-index needed |
+| `OLLAMA_BASE_URL` | Restart server only — no re-index needed |
 
 > **Note:** All config is validated at process startup via Pydantic. Missing required variables raise an actionable error before any pipeline logic runs.
 
