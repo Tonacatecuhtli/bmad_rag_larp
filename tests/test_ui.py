@@ -1,14 +1,17 @@
 """Tests for ui/app.py — SSE parsing helpers and citation card HTML.
 
 Only tests pure/mockable functions (_parse_sse_line, _make_token_generator,
-_citation_card_html). Streamlit widget tests are omitted — fragile for streaming
-and require a browser-like runner; manual verification is used for AC UI flows.
+_citation_card_html, _iter_sse_events). Streamlit widget tests are omitted — fragile
+for streaming and require a browser-like runner; manual verification is used for AC UI flows.
 """
 from __future__ import annotations
 
+from unittest.mock import MagicMock, patch
+
+import httpx
 import pytest
 
-from ui.app import _citation_card_html, _make_token_generator, _parse_sse_line
+from ui.app import _citation_card_html, _iter_sse_events, _make_token_generator, _parse_sse_line
 
 
 # ── _parse_sse_line ───────────────────────────────────────────────────────────
@@ -110,13 +113,12 @@ def test_make_token_generator_collects_citations():
 
 
 def test_make_token_generator_handles_error_event():
-    """Error event → state['error'] populated, error string yielded."""
+    """Error event → state['error'] populated, NO tokens yielded (rendered via st.error)."""
     events = [{"type": "error", "message": "LLM timeout after 60s"}]
     state = {"citations": [], "error": None}
     tokens = list(_make_token_generator(events, state))
     assert state["error"] == "LLM timeout after 60s"
-    assert len(tokens) == 1
-    assert "LLM timeout after 60s" in tokens[0]
+    assert tokens == []  # error rendered via st.error(), not as streamed text
 
 
 def test_make_token_generator_ignores_done_event():
@@ -283,3 +285,63 @@ def test_citation_card_html_inverted_page_range_suppressed():
     c = {"filename": "X.pdf", "page_start": 10, "page_end": 3, "web_view_link": "https://x"}
     html = _citation_card_html(c)
     assert "S." not in html
+
+
+# ── _iter_sse_events ──────────────────────────────────────────────────────────
+
+
+def _make_mock_httpx_client(lines: list[str]):
+    """Helper: build a mock httpx.Client that returns the given SSE lines."""
+    mock_response = MagicMock()
+    mock_response.raise_for_status = MagicMock()
+    mock_response.iter_lines.return_value = iter(lines)
+    mock_response.__enter__ = lambda s: s
+    mock_response.__exit__ = MagicMock(return_value=False)
+
+    mock_stream_ctx = MagicMock()
+    mock_stream_ctx.__enter__ = lambda s: mock_response
+    mock_stream_ctx.__exit__ = MagicMock(return_value=False)
+
+    mock_client = MagicMock()
+    mock_client.stream.return_value = mock_stream_ctx
+    mock_client.__enter__ = lambda s: s
+    mock_client.__exit__ = MagicMock(return_value=False)
+    return mock_client
+
+
+def test_iter_sse_events_yields_parsed_events():
+    """Mock SSE lines → parsed event dicts yielded in order."""
+    lines = [
+        'data: {"type": "token", "content": "Hallo"}',
+        "",
+        'data: {"type": "done"}',
+    ]
+    with patch("ui.app.httpx.Client", return_value=_make_mock_httpx_client(lines)):
+        events = list(_iter_sse_events("Test"))
+    assert events == [{"type": "token", "content": "Hallo"}, {"type": "done"}]
+
+
+def test_iter_sse_events_skips_non_data_lines():
+    """Comment lines and blank lines are silently skipped."""
+    lines = [
+        ": keep-alive",
+        "",
+        'data: {"type": "token", "content": "Hallo"}',
+        "id: 1",
+        'data: {"type": "done"}',
+    ]
+    with patch("ui.app.httpx.Client", return_value=_make_mock_httpx_client(lines)):
+        events = list(_iter_sse_events("Test"))
+    assert len(events) == 2
+    assert events[0]["type"] == "token"
+    assert events[1]["type"] == "done"
+
+
+def test_iter_sse_events_connect_error_propagates():
+    """httpx.ConnectError propagates so the streaming block can catch it."""
+    mock_client = MagicMock()
+    mock_client.__enter__ = MagicMock(side_effect=httpx.ConnectError("refused"))
+    mock_client.__exit__ = MagicMock(return_value=False)
+    with patch("ui.app.httpx.Client", return_value=mock_client):
+        with pytest.raises(httpx.ConnectError):
+            list(_iter_sse_events("Test"))

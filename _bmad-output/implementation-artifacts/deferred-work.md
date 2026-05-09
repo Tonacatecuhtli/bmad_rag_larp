@@ -79,7 +79,10 @@
 - `_iter_sse_events` has zero unit test coverage — spec explicitly said to skip httpx mocking; Story 5.3 adds try/except around this function and is the right place to add respx-mocked tests [`tests/test_ui.py`]
 - Error text yielded by `_make_token_generator` stored as assistant message content in `st.session_state.messages` — interim pattern; Story 5.3 owns proper error display/separation [`ui/app.py:_make_token_generator`]
 
-## Deferred from: code review of 5-2-citation-cards-and-drive-links (2026-05-09)
+## Deferred from: code review of 5-3-stop-response-copy-and-error-states (2026-05-09)
+
+- `test_iter_sse_events_connect_error_propagates` mocks `httpx.Client.__enter__` for ConnectError — the real ConnectError fires on `client.stream().__enter__()`, not `Client.__enter__()`; test validates error propagation but doesn't exercise the true production path [`tests/test_ui.py`]
+- `partial_response` save in `finally` is dead code for caught network exceptions (ConnectError, ReadTimeout, HTTPStatusError, Exception) — all except branches pop user message before `finally` checks `last["role"] == "user"`; partial save only fires for `StopException` (stop button) which is the primary intended use case [`ui/app.py:finally`]
 
 - `st.caption` renders Markdown — a snippet containing `[text](url)` syntax becomes a live clickable link; LARP corpus is controlled content so risk is minimal; harden with `st.text` or markdown-escaping in Story 5.3 [`ui/app.py:_render_citation_cards`]
 - Only one of `page_start`/`page_end` present → the available page number is silently dropped; API schema guarantees both or neither so this is a server-side bug scenario; guard can be added as a minor hardening pass [`ui/app.py:_citation_card_html`]

@@ -73,7 +73,8 @@ def _make_token_generator(
       state["error"]     — error message string, or None
 
     Yields token content strings. Citation and done events are consumed
-    silently. Error events emit a visible warning string.
+    silently. Error events are stored in state["error"] and rendered via
+    st.error() in the streaming block and history loop.
     """
     for event in events:
         etype = event.get("type")
@@ -83,11 +84,23 @@ def _make_token_generator(
             state["citations"].append(event)
         elif etype == "error":
             state["error"] = event.get("message", "Unbekannter Fehler")
-            yield f"\n\n⚠️ {state['error']}"
+            # Error stored in state only — rendered via st.error() in streaming block and history loop
         # "done" — stream ends naturally; nothing to yield
 
 
 # ── Citation card helpers ─────────────────────────────────────────────────────
+
+
+def _partial_tracking_gen(gen: Iterable[str]) -> Generator[str, None, None]:
+    """Wrap a token generator to track partial response in session state.
+
+    Allows the finally block to save a partial answer when streaming is
+    interrupted (e.g. via Streamlit's stop button).
+    """
+    st.session_state.partial_response = ""
+    for token in gen:
+        st.session_state.partial_response += token
+        yield token
 
 
 def _citation_card_html(c: dict) -> str:
@@ -101,14 +114,14 @@ def _citation_card_html(c: dict) -> str:
     page_end = c.get("page_end")
     url = _html.escape(c.get("web_view_link") or "", quote=True)
 
-    if page_start is not None and page_end is not None and page_start <= page_end:
-        page_label = (
-            f"S.&nbsp;{page_start}"
-            if page_start == page_end
-            else f"S.&nbsp;{page_start}–{page_end}"
-        )
-    else:
-        page_label = ""
+    page_label = ""
+    if page_start is not None and page_end is not None:
+        try:
+            ps, pe = int(page_start), int(page_end)
+            if ps <= pe:
+                page_label = f"S.&nbsp;{ps}" if ps == pe else f"S.&nbsp;{ps}–{pe}"
+        except (TypeError, ValueError):
+            pass
 
     if url:
         name_part = (
@@ -150,8 +163,6 @@ def _render_citation_cards(citations: list[dict]) -> None:
                 _render_one(c)
 
 
-
-
 st.set_page_config(
     page_title="Rag Nord — LARP Wissenssuche",
     page_icon="📚",
@@ -168,14 +179,26 @@ if "streaming" not in st.session_state:
     st.session_state.streaming = False
 if "pending_query" not in st.session_state:
     st.session_state.pending_query = None
+if "partial_response" not in st.session_state:
+    st.session_state.partial_response = ""
 
 # ── Chat history ──────────────────────────────────────────────────────────────
 
-for msg in st.session_state.messages:
+for i, msg in enumerate(st.session_state.messages):
     with st.chat_message(msg["role"]):
         st.write(msg["content"])
         if msg["role"] == "assistant":
             _render_citation_cards(msg.get("citations", []))
+            if msg.get("error"):
+                st.error(msg["error"])
+            if msg.get("content"):
+                if st.button("📋 Kopieren", key=f"copy_{i}"):
+                    safe_content = json.dumps(msg["content"]).replace("</", "<\\/")
+                    st.components.v1.html(
+                        f"<script>navigator.clipboard.writeText({safe_content})</script>",
+                        height=0,
+                    )
+                    st.toast("✅ Antwort kopiert!")
 
 # ── Query input ───────────────────────────────────────────────────────────────
 
@@ -194,31 +217,88 @@ if query:
 
 if st.session_state.streaming and st.session_state.pending_query:
     q = st.session_state.pending_query
+
+    _, stop_col = st.columns([10, 1])
+    with stop_col:
+        stop_clicked = st.button("⏹", help="Antwort stoppen", key="stop_btn")
+    if stop_clicked:
+        st.session_state.streaming = False
+        st.session_state.pending_query = None
+        st.rerun()
+
+    state: dict = {"citations": [], "error": None}
     try:
         # Append and render user message inside try so duplicates can't accumulate
         # across crash-reruns (finally always clears the pending state).
-        st.session_state.messages.append({"role": "user", "content": q, "citations": []})
+        st.session_state.messages.append({"role": "user", "content": q, "citations": [], "error": None})
         with st.chat_message("user"):
             st.write(q)
 
         # Stream assistant response
-        state: dict = {"citations": [], "error": None}
         events = _iter_sse_events(q)
         with st.chat_message("assistant"):
-            response_text = st.write_stream(_make_token_generator(events, state))
+            response_text = st.write_stream(
+                _partial_tracking_gen(_make_token_generator(events, state))
+            )
+            if state["error"]:
+                st.error(state["error"])
 
-        # Persist completed response + citations (Story 5.2 renders citations from here)
+        # Persist completed response + citations + error
         st.session_state.messages.append({
             "role": "assistant",
             "content": response_text or "",
             "citations": state["citations"],
+            "error": state["error"],
         })
-    except Exception as exc:
-        # Remove the orphaned user message that was already appended
+    except httpx.ConnectError:
         if st.session_state.messages and st.session_state.messages[-1]["role"] == "user":
             st.session_state.messages.pop()
-        st.error(f"Verbindungsfehler: {exc}")
+        st.session_state.messages.append({
+            "role": "assistant",
+            "content": "",
+            "citations": [],
+            "error": "Server nicht erreichbar — bitte prüfen ob `make serve` läuft.",
+        })
+    except httpx.ReadTimeout:
+        if st.session_state.messages and st.session_state.messages[-1]["role"] == "user":
+            st.session_state.messages.pop()
+        st.session_state.messages.append({
+            "role": "assistant",
+            "content": "",
+            "citations": [],
+            "error": "Antwort-Timeout — das LLM hat zu lange gebraucht. Bitte nochmals versuchen.",
+        })
+    except httpx.HTTPStatusError as exc:
+        if st.session_state.messages and st.session_state.messages[-1]["role"] == "user":
+            st.session_state.messages.pop()
+        st.session_state.messages.append({
+            "role": "assistant",
+            "content": "",
+            "citations": [],
+            "error": f"Server-Fehler {exc.response.status_code} — bitte Logs prüfen.",
+        })
+    except Exception:
+        if st.session_state.messages and st.session_state.messages[-1]["role"] == "user":
+            st.session_state.messages.pop()
+        st.session_state.messages.append({
+            "role": "assistant",
+            "content": "",
+            "citations": [],
+            "error": "Unerwarteter Fehler — bitte Logs prüfen.",
+        })
     finally:
+        # Save partial response if streaming was interrupted (user msg appended but no assistant yet)
+        last = st.session_state.messages[-1] if st.session_state.messages else None
+        if last and last["role"] == "user":
+            partial = st.session_state.partial_response
+            if partial:
+                st.session_state.messages.append({
+                    "role": "assistant",
+                    "content": partial,
+                    "citations": state["citations"],
+                    "error": None,
+                })
+        st.session_state.partial_response = ""
         # Always reset streaming flags — prevents UI hard-lock on any exception
         st.session_state.streaming = False
         st.session_state.pending_query = None
