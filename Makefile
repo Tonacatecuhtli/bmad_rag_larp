@@ -1,4 +1,4 @@
-.PHONY: help ingest serve test eval
+.PHONY: help ingest serve ui test eval
 
 .DEFAULT_GOAL := help
 
