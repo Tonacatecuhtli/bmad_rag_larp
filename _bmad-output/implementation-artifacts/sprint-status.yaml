@@ -68,7 +68,7 @@ development_status:
   # ── Epic 4: Query API & RAG Engine ────────────────────────────────────────
   epic-4: in-progress
   4-1-retriever-semantic-search-and-fallback: done
-  4-2-generator-ollama-streaming-and-citation-assembly: review
+  4-2-generator-ollama-streaming-and-citation-assembly: done
   4-3-fastapi-query-endpoint-and-startup-validation: backlog
   4-4-ground-truth-evaluation-harness: backlog
   epic-4-retrospective: optional

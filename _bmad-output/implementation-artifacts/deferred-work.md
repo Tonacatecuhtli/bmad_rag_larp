@@ -52,6 +52,12 @@
 - `chunk_text` has no upper-bound size guard before SQLite write — chunker's sliding window bounds tokens; direct DB writes are internal only
 - `_model` singleton in `encoder.py` has the same TOCTOU threading race as `_collection` — pre-existing issue not introduced by this story
 
-## Deferred from: code review of 4-1-retriever-semantic-search-and-fallback (2026-05-09)
+## Deferred from: code review of 4-2-generator-ollama-streaming-and-citation-assembly (2026-05-09)
+
+- Mid-stream error events (JSONDecodeError or partial ReadTimeout) can follow token events — JSONDecodeError requires malformed Ollama NDJSON (essentially impossible on localhost); partial-stream ReadTimeout after tokens is unfixable without buffering the whole response, which defeats streaming [`generator.py:125–133`]
+- `page_start`/`page_end` always equal to `page_number` — multi-page chunks misrepresented; data model only stores a single `page_number` per chunk; fix requires schema change upstream [`generator.py:69–70`]
+- Raw exception message from generic `except Exception` handler forwarded to SSE client without sanitization — needs a project-wide error-message strategy [`generator.py:147`]
+- `_template_cache` module-level global not async-safe on concurrent cold-start coroutines — same race pattern as `_model` singleton in `encoder.py`; revisit in concurrency story 4-3 [`generator.py:29–41`]
+
 
 - ~~`QUERY_MAX_LEN=2000` chars may exceed e5-large's 512-token limit for long German compound sentences — sentence-transformers silently truncates. Pre-existing from story 3.1 deferred work. Deferred — typical LARP queries are well under 512 tokens; add token-count guard in a future hardening pass.~~ **Addressed (2026-05-09):** `encoder.count_tokens()` added; `RetrieveResult.query_truncated` flag surfaced on every return path; `retriever.query_truncated` structlog warning emitted with `token_count` / `max_tokens` fields. Story 5.1 (UI) should check `result.query_truncated` and show a banner to the librarian (e.g. *"Deine Anfrage wurde gekürzt — versuche sie zu verkürzen"*).

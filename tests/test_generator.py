@@ -362,6 +362,47 @@ async def test_structlog_query_truncated_warning(mock_client_cls):
     assert any(e["event"] == "generator.query_truncated_input" for e in cap)
 
 
+# ── AC5 (extended): Timeout variants & in-stream errors ──────────────────────
+
+@patch(_HTTPX_PATCH)
+async def test_connect_timeout_yields_friendly_message(mock_client_cls):
+    """httpx.ConnectTimeout (base TimeoutException) must produce the same friendly message as ReadTimeout."""
+    mock_client = AsyncMock()
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=False)
+    mock_client.stream = MagicMock(side_effect=httpx.ConnectTimeout("connect timed out"))
+    mock_client_cls.return_value = mock_client
+
+    result = RetrieveResult(chunks=[_make_chunk()])
+    events = [e async for e in generate("test", result)]
+    assert events[0]["type"] == "error"
+    assert "timeout" in events[0]["message"].lower()
+
+
+@patch(_HTTPX_PATCH)
+async def test_ollama_in_stream_error_body_yields_error_event(mock_client_cls):
+    """{"error": "..."} in NDJSON stream must surface as an error event, not silent success."""
+    mock_client_cls.return_value = _make_stream_mock(['{"error": "model not found"}'])
+    result = RetrieveResult(chunks=[_make_chunk()])
+    events = [e async for e in generate("test", result)]
+    assert events[-1]["type"] == "error"
+    assert "model not found" in events[-1]["message"]
+
+
+@patch(_HTTPX_PATCH)
+async def test_stream_without_done_signal_yields_error_event(mock_client_cls):
+    """Stream that closes without {"done": true} must yield an error (truncated response)."""
+    no_done_lines = [
+        '{"response": "Die", "done": false}',
+        '{"response": " Inquisition", "done": false}',
+    ]
+    mock_client_cls.return_value = _make_stream_mock(no_done_lines)
+    result = RetrieveResult(chunks=[_make_chunk()])
+    events = [e async for e in generate("test", result)]
+    assert events[-1]["type"] == "error"
+    assert "truncated" in events[-1]["message"].lower()
+
+
 # ── _build_citations unit tests ────────────────────────────────────────────────
 
 def test_build_citations_returns_correct_type():

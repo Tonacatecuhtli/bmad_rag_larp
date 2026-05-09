@@ -1,6 +1,6 @@
 # Story 4.2: Generator — Ollama Streaming & Citation Assembly
 
-Status: review
+Status: done
 
 ## Story
 
@@ -61,6 +61,17 @@ Then a `{"type": "error", "message": "LLM timeout after {N}s"}` event is yielded
   - [x] Test prompt template rendering (verify context + query substitution, no literals in generator)
   - [x] Test done event is always the last event
   - [x] Test structlog events emitted
+
+### Review Findings
+
+- [x] [Review][Defer] F2: Mid-stream errors (JSONDecodeError, partial ReadTimeout) yield `{"type": "error"}` after token events — JSONDecodeError requires malformed Ollama NDJSON (essentially impossible on localhost); partial-stream ReadTimeout is unfixable without buffering (defeats streaming) [generator.py:125–133] — deferred, pre-existing
+- [x] [Review][Patch] F1: `_format_context`, `_get_template().render()`, `_build_citations` called outside try/except — any KeyError/TemplateNotFound/TypeError escapes the generator without an error event [generator.py:111–112, 151]
+- [x] [Review][Patch] F3: Ollama in-stream `{"error": "..."}` NDJSON body silently produces a token-free success — `data.get("response","")` returns "" and loop falls through to `done` [generator.py:129–132]
+- [x] [Review][Patch] F4: `httpx.ConnectTimeout`/`WriteTimeout`/`PoolTimeout` fall through to generic `except Exception` — catch `httpx.TimeoutException` (base class) for a consistent user-facing message [generator.py:137]
+- [x] [Review][Patch] F5: Stream closing without a `{"done": true}` line is indistinguishable from success — truncated response delivered as complete; no flag to detect premature close [generator.py:125–133]
+- [x] [Review][Defer] F6: `page_start`/`page_end` always equal to `page_number` — multi-page chunks misrepresented; data model only stores a single `page_number` [generator.py:69–70] — deferred, pre-existing data model limitation
+- [x] [Review][Defer] F8: Raw exception message from `except Exception` handler forwarded to SSE client without sanitization [generator.py:147] — deferred, pre-existing pattern; needs a project-wide error-message strategy
+- [x] [Review][Defer] F9: `_template_cache` module-level global not async-safe on concurrent cold-start coroutines [generator.py:29–41] — deferred, pre-existing pattern (same as `_model` in encoder.py); revisit in concurrency story 4-3
 
 ## Dev Notes
 

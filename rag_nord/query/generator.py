@@ -7,8 +7,10 @@ SSE event schema (dicts, not strings — FastAPI app serialises):
   {"type": "token",    "content": "..."}                          # one per token
   {"type": "citation", "filename": "...", "page_start": N,        # one per source chunk
                         "page_end": N, "snippet": "...", "web_view_link": "..."}
-  {"type": "done"}                                                # always last
+  {"type": "done"}                                                # always last (success path)
   {"type": "error",    "message": "..."}                         # replaces done on failure
+                                                                  # note: mid-stream failures may
+                                                                  # be preceded by token events
 """
 from __future__ import annotations
 
@@ -79,7 +81,9 @@ async def generate(query_text: str, result: RetrieveResult) -> AsyncGenerator[di
 
     Yields SSE event dicts in order:
       token events (one per Ollama token) → citation events → done event.
-    On error: yields a single error event instead of done.
+    On error: yields a single error event instead of done on clean-start failures.
+    Note: mid-stream failures (after tokens have been yielded) produce
+    [token, …, error] — unavoidable in a streaming architecture.
 
     No Ollama call is made when result.no_match is True (fast null path).
 
@@ -107,12 +111,12 @@ async def generate(query_text: str, result: RetrieveResult) -> AsyncGenerator[di
         yield {"type": "done"}
         return
 
-    # AC1: render prompt from Jinja2 template
-    context_str = _format_context(result.chunks)
-    prompt = _get_template().render(context=context_str, query=query_text)
-
-    # AC2 + AC5: stream tokens from Ollama via httpx
+    # AC1+AC2+AC3+AC5: all raising paths (template, httpx, JSON, citations) inside try
     try:
+        context_str = _format_context(result.chunks)
+        prompt = _get_template().render(context=context_str, query=query_text)
+
+        done_received = False
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(settings.OLLAMA_REQUEST_TIMEOUT)
         ) as client:
@@ -126,15 +130,25 @@ async def generate(query_text: str, result: RetrieveResult) -> AsyncGenerator[di
                     if not line:
                         continue
                     data = json.loads(line)
+                    if data.get("error"):
+                        raise RuntimeError(f"Ollama error: {data['error']}")
                     token = data.get("response", "")
                     if token:
                         yield {"type": "token", "content": token}
                     if data.get("done"):
+                        done_received = True
                         break
+
+        if not done_received:
+            raise RuntimeError("Ollama stream ended without a done signal (truncated response)")
 
         log.info("generator.stream_complete")
 
-    except httpx.ReadTimeout:
+        # AC3: emit citations after stream completes — metadata only, never from LLM output
+        for citation in _build_citations(result.chunks):
+            yield citation
+
+    except httpx.TimeoutException:
         log.warning(
             "generator.timeout",
             model=settings.OLLAMA_MODEL,
@@ -146,9 +160,5 @@ async def generate(query_text: str, result: RetrieveResult) -> AsyncGenerator[di
         log.exception("generator.error", error=str(exc))
         yield {"type": "error", "message": str(exc)}
         return
-
-    # AC3: emit citations after stream completes — metadata only, never from LLM output
-    for citation in _build_citations(result.chunks):
-        yield citation
 
     yield {"type": "done"}
