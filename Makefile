@@ -15,6 +15,9 @@ ingest: ## Sync Drive → extract+chunk → embed into Chroma (sequential, exits
 serve: ## Start FastAPI query server on port 8000 (do not run concurrently with ingest)
 	uvicorn rag_nord.api.app:app --host 0.0.0.0 --port 8000 --reload
 
+ui: ## Start Streamlit chat UI on port 8501 (requires 'make serve' running)
+	streamlit run ui/app.py
+
 test: ## Run pytest test suite
 	pytest tests/
 

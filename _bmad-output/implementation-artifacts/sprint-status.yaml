@@ -74,8 +74,8 @@ development_status:
   epic-4-retrospective: optional
 
   # ── Epic 5: Librarian Chat Interface ──────────────────────────────────────
-  epic-5: backlog
-  5-1-chat-query-input-and-streaming-answer-display: backlog
+  epic-5: in-progress
+  5-1-chat-query-input-and-streaming-answer-display: done
   5-2-citation-cards-and-drive-links: backlog
   5-3-stop-response-copy-and-error-states: backlog
   epic-5-retrospective: optional

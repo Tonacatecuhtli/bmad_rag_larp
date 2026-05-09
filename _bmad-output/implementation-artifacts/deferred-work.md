@@ -73,3 +73,8 @@
 
 - Unhandled `retrieve()` exceptions crash evaluation mid-run — spec explicitly permits ValueError to propagate ("developer error"); other runtime exceptions (DB unavailable, network error) also produce tracebacks; acceptable for a dev CLI tool [`scripts/eval_retrieval.py`]
 - `expected_source_files: []` silently counts as a miss — `bool(set() & top5)` is always False for an empty expected set; unlikely in a librarian-maintained file, no spec constraint covering it [`scripts/eval_retrieval.py:evaluate()`]
+
+## Deferred from: code review of 5-1-chat-query-input-and-streaming-answer-display (2026-05-09)
+
+- `_iter_sse_events` has zero unit test coverage — spec explicitly said to skip httpx mocking; Story 5.3 adds try/except around this function and is the right place to add respx-mocked tests [`tests/test_ui.py`]
+- Error text yielded by `_make_token_generator` stored as assistant message content in `st.session_state.messages` — interim pattern; Story 5.3 owns proper error display/separation [`ui/app.py:_make_token_generator`]

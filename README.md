@@ -38,7 +38,7 @@ make ingest
 make serve
 
 # 6. Open the chat UI (in a separate terminal)
-streamlit run ui/app.py
+make ui
 ```
 
 ## Configuration Reference
@@ -87,6 +87,7 @@ Which ingest steps must be re-run when a config variable changes:
 ```bash
 make test   # run test suite
 make eval   # run ground-truth retrieval evaluation
+make ui     # start Streamlit chat UI on http://localhost:8501 (requires make serve)
 ```
 
 ### Ground-Truth Evaluation
