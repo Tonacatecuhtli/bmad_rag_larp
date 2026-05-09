@@ -70,11 +70,25 @@ def retrieve(query_text: str) -> RetrieveResult:
     semantic_results = chroma.query(vector, n_results=settings.RETRIEVAL_TOP_K)
 
     if semantic_results:
-        # Normalise web_view_link to "" for type consistency with fallback path.
-        for r in semantic_results:
-            r["web_view_link"] = r.get("web_view_link") or ""
-        log.info("retriever.semantic_hit", count=len(semantic_results))
-        return RetrieveResult(chunks=semantic_results, query_truncated=query_truncated)
+        # Filter out chunks whose distance exceeds the relevance threshold.
+        # Chroma always returns exactly n_results regardless of quality, so without
+        # this filter a query about absent topics still receives K irrelevant chunks,
+        # causing the LLM to return "not found" with spurious citations attached.
+        filtered = [
+            r for r in semantic_results
+            if r["distance"] <= settings.RETRIEVAL_DISTANCE_THRESHOLD
+        ]
+        if filtered:
+            # Normalise web_view_link to "" for type consistency with fallback path.
+            for r in filtered:
+                r["web_view_link"] = r.get("web_view_link") or ""
+            log.info("retriever.semantic_hit", count=len(filtered))
+            return RetrieveResult(chunks=filtered, query_truncated=query_truncated)
+        log.info(
+            "retriever.distance_threshold_exceeded",
+            threshold=settings.RETRIEVAL_DISTANCE_THRESHOLD,
+            best_distance=min(r["distance"] for r in semantic_results),
+        )
 
     log.info("retriever.fallback_triggered")
 

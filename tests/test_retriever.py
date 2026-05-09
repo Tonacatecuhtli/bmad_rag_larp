@@ -481,3 +481,75 @@ def test_truncation_warning_logged(mock_ct, mock_encode, mock_chroma_query, mock
     assert "retriever.query_truncated" in events
     warn_log = next(e for e in cap if e["event"] == "retriever.query_truncated")
     assert warn_log["token_count"] == 600
+
+
+# ── Distance threshold filtering ───────────────────────────────────────────────
+
+@patch("rag_nord.query.retriever.store.search_chunks_by_text")
+@patch("rag_nord.query.retriever.chroma.query")
+@patch("rag_nord.query.retriever.encoder.encode")
+def test_distance_threshold_filters_results_within_threshold(mock_encode, mock_chroma_query, mock_search):
+    """Chunks within the threshold are returned; those beyond are dropped."""
+    mock_encode.return_value = [0.1]
+    mock_chroma_query.return_value = [
+        _make_chroma_result(chunk_id="a", distance=0.2),
+        _make_chroma_result(chunk_id="b", distance=0.7),  # beyond default 0.5 threshold
+    ]
+
+    result = retrieve("Gute Anfrage")
+
+    assert result.no_match is False
+    assert result.fallback_used is False
+    assert len(result.chunks) == 1
+    assert result.chunks[0]["chunk_id"] == "a"
+
+
+@patch("rag_nord.query.retriever.store.search_chunks_by_text")
+@patch("rag_nord.query.retriever.chroma.query")
+@patch("rag_nord.query.retriever.encoder.encode")
+def test_distance_threshold_all_exceeded_triggers_fallback(mock_encode, mock_chroma_query, mock_search):
+    """When all semantic results exceed the threshold, the fallback path is tried."""
+    mock_encode.return_value = [0.1]
+    mock_chroma_query.return_value = [
+        _make_chroma_result(chunk_id="a", distance=0.8),
+        _make_chroma_result(chunk_id="b", distance=0.9),
+    ]
+    mock_search.return_value = [_make_chunk_record()]
+
+    result = retrieve("Unbekannte Anfrage")
+
+    assert result.fallback_used is True
+    assert result.no_match is False
+
+
+@patch("rag_nord.query.retriever.store.search_chunks_by_text")
+@patch("rag_nord.query.retriever.chroma.query")
+@patch("rag_nord.query.retriever.encoder.encode")
+def test_distance_threshold_all_exceeded_fallback_empty_is_no_match(mock_encode, mock_chroma_query, mock_search):
+    """When threshold filters out everything and fallback also finds nothing → no_match."""
+    mock_encode.return_value = [0.1]
+    mock_chroma_query.return_value = [
+        _make_chroma_result(chunk_id="a", distance=0.8),
+    ]
+    mock_search.return_value = []
+
+    result = retrieve("Komplett unbekannt")
+
+    assert result.no_match is True
+
+
+@patch("rag_nord.query.retriever.store.search_chunks_by_text")
+@patch("rag_nord.query.retriever.chroma.query")
+@patch("rag_nord.query.retriever.encoder.encode")
+def test_distance_threshold_logs_when_exceeded(mock_encode, mock_chroma_query, mock_search):
+    """A distance_threshold_exceeded log event is emitted when all results are filtered."""
+    mock_encode.return_value = [0.1]
+    mock_chroma_query.return_value = [
+        _make_chroma_result(chunk_id="a", distance=0.9),
+    ]
+    mock_search.return_value = []
+
+    with structlog.testing.capture_logs() as cap:
+        retrieve("Weit entfernte Anfrage")
+
+    assert any(e["event"] == "retriever.distance_threshold_exceeded" for e in cap)

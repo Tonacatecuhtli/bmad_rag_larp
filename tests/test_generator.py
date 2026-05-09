@@ -5,6 +5,7 @@ No real Ollama server or model is required.
 """
 from __future__ import annotations
 
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -14,6 +15,7 @@ import structlog.testing
 from rag_nord.query.generator import (
     _build_citations,
     _format_context,
+    _NO_ANSWER_SENTINEL,
     generate,
 )
 from rag_nord.query.retriever import RetrieveResult
@@ -74,7 +76,7 @@ _HTTPX_PATCH = "rag_nord.query.generator.httpx.AsyncClient"
 async def test_no_match_yields_german_message_then_done(mock_client_cls):
     result = RetrieveResult(no_match=True)
     events = [e async for e in generate("Was ist der Codex?", result)]
-    assert events[0] == {"type": "token", "content": "Diese Information ist im Korpus nicht vorhanden."}
+    assert events[0] == {"type": "token", "content": _NO_ANSWER_SENTINEL}
     assert events[-1] == {"type": "done"}
 
 
@@ -337,6 +339,60 @@ async def test_structlog_no_match_event(mock_client_cls):
     with structlog.testing.capture_logs() as cap:
         _ = [e async for e in generate("test", result)]
     assert any(e["event"] == "generator.no_match" for e in cap)
+
+
+# ── Sentinel suppression: citations hidden when LLM signals "not found" ───────
+
+def _make_sentinel_mock():
+    """Return a stream mock whose LLM response is exactly the no-answer sentinel."""
+    sentinel_json = json.dumps(_NO_ANSWER_SENTINEL)
+    sentinel_lines = [
+        f'{{"response": {sentinel_json}, "done": false}}',
+        '{"response": "", "done": true}',
+    ]
+    return _make_stream_mock(sentinel_lines)
+
+
+@patch(_HTTPX_PATCH)
+async def test_sentinel_response_suppresses_citations(mock_client_cls):
+    """When LLM returns the exact not-found sentinel, no citation events are emitted."""
+    mock_client_cls.return_value = _make_sentinel_mock()
+    result = RetrieveResult(chunks=[_make_chunk()])
+    events = [e async for e in generate("Was ist X?", result)]
+    assert not any(e["type"] == "citation" for e in events)
+
+
+@patch(_HTTPX_PATCH)
+async def test_sentinel_response_still_yields_token_and_done(mock_client_cls):
+    """Sentinel suppression must not swallow the token or done events."""
+    mock_client_cls.return_value = _make_sentinel_mock()
+    result = RetrieveResult(chunks=[_make_chunk()])
+    events = [e async for e in generate("Was ist X?", result)]
+    assert any(e["type"] == "token" for e in events)
+    assert events[-1] == {"type": "done"}
+
+
+@patch(_HTTPX_PATCH)
+async def test_normal_response_still_emits_citations(mock_client_cls):
+    """A non-sentinel LLM response must still produce citation events."""
+    mock_client_cls.return_value = _make_stream_mock(OLLAMA_LINES)
+    result = RetrieveResult(chunks=[_make_chunk()])
+    events = [e async for e in generate("test", result)]
+    assert any(e["type"] == "citation" for e in events)
+
+
+@patch(_HTTPX_PATCH)
+async def test_partial_sentinel_does_not_suppress_citations(mock_client_cls):
+    """A response that contains the sentinel mid-text must NOT suppress citations."""
+    mid_text = json.dumps(f"Hinweis: {_NO_ANSWER_SENTINEL} Aber hier ist mehr.")
+    partial_lines = [
+        f'{{"response": {mid_text}, "done": false}}',
+        '{"response": "", "done": true}',
+    ]
+    mock_client_cls.return_value = _make_stream_mock(partial_lines)
+    result = RetrieveResult(chunks=[_make_chunk()])
+    events = [e async for e in generate("test", result)]
+    assert any(e["type"] == "citation" for e in events)
 
 
 @patch(_HTTPX_PATCH)

@@ -34,6 +34,9 @@ class Settings(BaseSettings):
 
     # ── Retrieval ────────────────────────────────────────────────────────────
     RETRIEVAL_TOP_K: int = Field(default=10, gt=0)
+    # Cosine distance cutoff: 0.0 = identical, 2.0 = opposite. Results beyond
+    # this threshold are treated as irrelevant and the fallback path is tried instead.
+    RETRIEVAL_DISTANCE_THRESHOLD: float = Field(default=0.5, ge=0.0, le=2.0)
     QUERY_MAX_LEN: int = Field(default=2000, gt=0)
     EMBEDDING_MAX_TOKENS: int = Field(default=512, gt=0)
     PROMPT_TEMPLATE_PATH: str = "config/prompts/default.jinja2"

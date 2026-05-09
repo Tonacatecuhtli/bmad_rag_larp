@@ -30,6 +30,10 @@ log = structlog.get_logger()
 _SNIPPET_MAX_CHARS = 200
 _template_cache: jinja2.Template | None = None
 
+# Exact phrase the prompt instructs the LLM to return when the answer is absent.
+# Citations are suppressed when the full response matches this sentinel.
+_NO_ANSWER_SENTINEL = "Diese Information ist im Korpus nicht vorhanden."
+
 
 def _get_template() -> jinja2.Template:
     global _template_cache
@@ -107,7 +111,7 @@ async def generate(query_text: str, result: RetrieveResult) -> AsyncGenerator[di
     # AC4: null-result fast path — no Ollama call
     if result.no_match:
         log.info("generator.no_match")
-        yield {"type": "token", "content": "Diese Information ist im Korpus nicht vorhanden."}
+        yield {"type": "token", "content": _NO_ANSWER_SENTINEL}
         yield {"type": "done"}
         return
 
@@ -117,6 +121,7 @@ async def generate(query_text: str, result: RetrieveResult) -> AsyncGenerator[di
         prompt = _get_template().render(context=context_str, query=query_text)
 
         done_received = False
+        response_tokens: list[str] = []
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(settings.OLLAMA_REQUEST_TIMEOUT)
         ) as client:
@@ -134,6 +139,7 @@ async def generate(query_text: str, result: RetrieveResult) -> AsyncGenerator[di
                         raise RuntimeError(f"Ollama error: {data['error']}")
                     token = data.get("response", "")
                     if token:
+                        response_tokens.append(token)
                         yield {"type": "token", "content": token}
                     if data.get("done"):
                         done_received = True
@@ -144,9 +150,17 @@ async def generate(query_text: str, result: RetrieveResult) -> AsyncGenerator[di
 
         log.info("generator.stream_complete")
 
-        # AC3: emit citations after stream completes — metadata only, never from LLM output
-        for citation in _build_citations(result.chunks):
-            yield citation
+        # Suppress citations when the LLM signals the answer is absent from the corpus.
+        # Use startswith rather than exact equality: the joined tokens faithfully reproduce
+        # the phrase, but the LLM may append a trailing newline or extra punctuation that
+        # .strip() does not catch inside the string.  Any response that *begins* with the
+        # sentinel is treated as a "not found" answer; a response that merely contains the
+        # phrase mid-text still surfaces its citations.
+        full_response = "".join(response_tokens).strip()
+        if not full_response.startswith(_NO_ANSWER_SENTINEL):
+            # AC3: emit citations after stream completes — metadata only, never from LLM output
+            for citation in _build_citations(result.chunks):
+                yield citation
 
     except httpx.TimeoutException:
         log.warning(
