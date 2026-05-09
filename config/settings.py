@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     # ── LLM (Ollama) ─────────────────────────────────────────────────────────
     OLLAMA_MODEL: str = "gemma4:26b"
     # gemma4:26b cold start can take 30–90s; default httpx timeout is 5s — must override
-    OLLAMA_REQUEST_TIMEOUT: int = 60
+    OLLAMA_REQUEST_TIMEOUT: int = 120
     OLLAMA_BASE_URL: str = "http://localhost:11434"
 
     # ── Embeddings ───────────────────────────────────────────────────────────
