@@ -159,3 +159,8 @@ If a run is aborted and leaves a stale lock:
 ```bash
 rm data/.ingest.lock
 ```
+
+
+## Todo
+
+1. the progress messages don't really work as they overwrite the output e.g. `yield json.dumps({"type": "status", "message": "🔍 Durchsuche Wissenskorpus..."})` is always swollowed by: `yield json.dumps({"type": "status", "message": f"📚 {n} relevante{plural} gefunden — generiere Antwort..."})`. Then the actuall answer swollows this as well. The messages should be preserved in the chat history.
