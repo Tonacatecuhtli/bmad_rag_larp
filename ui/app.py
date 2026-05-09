@@ -71,7 +71,8 @@ def _make_token_generator(
     Side effects on state dict (mutated in place):
       state["citations"]          — list of citation event dicts (for Story 5.2)
       state["error"]              — error message string, or None
-      state["status_placeholder"] — if not None, called with .markdown(msg) on status events
+      state["status_messages"]    — list of all status message strings (accumulated, preserved)
+      state["status_placeholder"] — if not None, updated with all accumulated status messages
 
     Yields token content strings. Citation, status, and done events are consumed
     silently (status events update the placeholder instead). Error events are stored
@@ -91,9 +92,11 @@ def _make_token_generator(
             state["error"] = event.get("message", "Unbekannter Fehler")
             # Error stored in state only — rendered via st.error() in streaming block and history loop
         elif etype == "status":
+            msgs = state.setdefault("status_messages", [])
+            msgs.append(event.get("message", ""))
             ph = state.get("status_placeholder")
             if ph is not None:
-                ph.markdown(event.get("message", ""))
+                ph.markdown("\n\n".join(msgs))
         # "done" — stream ends naturally; nothing to yield
 
 
@@ -195,6 +198,8 @@ if "partial_response" not in st.session_state:
 
 for i, msg in enumerate(st.session_state.messages):
     with st.chat_message(msg["role"]):
+        for sm in msg.get("status_messages", []):
+            st.caption(sm)
         st.write(msg["content"])
         if msg["role"] == "assistant":
             _render_citation_cards(msg.get("citations", []))
@@ -235,7 +240,7 @@ if st.session_state.streaming and st.session_state.pending_query:
         st.session_state.pending_query = None
         st.rerun()
 
-    state: dict = {"citations": [], "error": None, "status_placeholder": None}
+    state: dict = {"citations": [], "error": None, "status_placeholder": None, "status_messages": []}
     try:
         # Append and render user message inside try so duplicates can't accumulate
         # across crash-reruns (finally always clears the pending state).
@@ -261,6 +266,7 @@ if st.session_state.streaming and st.session_state.pending_query:
             "content": response_text or "",
             "citations": state["citations"],
             "error": state["error"],
+            "status_messages": state["status_messages"],
         })
     except httpx.ConnectError:
         if st.session_state.messages and st.session_state.messages[-1]["role"] == "user":
@@ -272,6 +278,7 @@ if st.session_state.streaming and st.session_state.pending_query:
             "content": "",
             "citations": [],
             "error": "Server nicht erreichbar — bitte prüfen ob `make serve` läuft.",
+            "status_messages": state.get("status_messages", []),
         })
     except httpx.ReadTimeout:
         if st.session_state.messages and st.session_state.messages[-1]["role"] == "user":
@@ -283,6 +290,7 @@ if st.session_state.streaming and st.session_state.pending_query:
             "content": "",
             "citations": [],
             "error": "Antwort-Timeout — das LLM hat zu lange gebraucht. Bitte nochmals versuchen.",
+            "status_messages": state.get("status_messages", []),
         })
     except httpx.HTTPStatusError as exc:
         if st.session_state.messages and st.session_state.messages[-1]["role"] == "user":
@@ -294,6 +302,7 @@ if st.session_state.streaming and st.session_state.pending_query:
             "content": "",
             "citations": [],
             "error": f"Server-Fehler {exc.response.status_code} — bitte Logs prüfen.",
+            "status_messages": state.get("status_messages", []),
         })
     except Exception:
         if st.session_state.messages and st.session_state.messages[-1]["role"] == "user":
@@ -305,6 +314,7 @@ if st.session_state.streaming and st.session_state.pending_query:
             "content": "",
             "citations": [],
             "error": "Unerwarteter Fehler — bitte Logs prüfen.",
+            "status_messages": state.get("status_messages", []),
         })
     finally:
         # Clear status placeholder for StopException path (BaseException — not caught by except clauses)
@@ -320,6 +330,7 @@ if st.session_state.streaming and st.session_state.pending_query:
                     "content": partial,
                     "citations": state["citations"],
                     "error": None,
+                    "status_messages": state.get("status_messages", []),
                 })
         st.session_state.partial_response = ""
         # Always reset streaming flags — prevents UI hard-lock on any exception

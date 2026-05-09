@@ -122,13 +122,34 @@ def test_make_token_generator_handles_error_event():
 
 
 def test_make_token_generator_handles_status_event():
-    """Status event → no token yielded, placeholder.markdown() called with message."""
+    """Status event → no token yielded, placeholder.markdown() called with message, message accumulated in state."""
     placeholder = MagicMock()
     events = [{"type": "status", "message": "🔍 Durchsuche Wissenskorpus..."}]
     state = {"citations": [], "error": None, "status_placeholder": placeholder}
     tokens = list(_make_token_generator(events, state))
     assert tokens == []
     placeholder.markdown.assert_called_once_with("🔍 Durchsuche Wissenskorpus...")
+    assert state["status_messages"] == ["🔍 Durchsuche Wissenskorpus..."]
+
+
+def test_make_token_generator_accumulates_multiple_status_messages():
+    """Multiple status events → all accumulated; placeholder updated with full joined text each time."""
+    placeholder = MagicMock()
+    events = [
+        {"type": "status", "message": "🔍 Durchsuche Wissenskorpus..."},
+        {"type": "status", "message": "📚 3 relevante gefunden — generiere Antwort..."},
+    ]
+    state = {"citations": [], "error": None, "status_placeholder": placeholder}
+    tokens = list(_make_token_generator(events, state))
+    assert tokens == []
+    assert state["status_messages"] == [
+        "🔍 Durchsuche Wissenskorpus...",
+        "📚 3 relevante gefunden — generiere Antwort...",
+    ]
+    assert placeholder.markdown.call_count == 2
+    placeholder.markdown.assert_called_with(
+        "🔍 Durchsuche Wissenskorpus...\n\n📚 3 relevante gefunden — generiere Antwort..."
+    )
 
 
 def test_make_token_generator_clears_status_on_first_token():
@@ -144,14 +165,16 @@ def test_make_token_generator_clears_status_on_first_token():
     assert tokens == ["Hallo", " Welt"]
     placeholder.empty.assert_called_once()
     assert state["status_placeholder"] is None  # nulled after first clear
+    assert state["status_messages"] == ["🔍 Suche..."]
 
 
 def test_make_token_generator_handles_status_event_no_placeholder():
-    """Status event with no placeholder → no token yielded, no error."""
+    """Status event with no placeholder → no token yielded, no error, message still accumulated."""
     events = [{"type": "status", "message": "🔍 Searching..."}]
     state = {"citations": [], "error": None, "status_placeholder": None}
     tokens = list(_make_token_generator(events, state))
     assert tokens == []
+    assert state["status_messages"] == ["🔍 Searching..."]
 
 
 def test_make_token_generator_ignores_done_event():
