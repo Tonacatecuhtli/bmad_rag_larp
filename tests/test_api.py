@@ -224,9 +224,10 @@ async def test_query_retrieve_error_yields_sse_error(client):
             assert resp.status_code == 200
             events = await _collect_sse_events(resp)
 
-    assert len(events) == 1
-    assert events[0]["type"] == "error"
-    assert "too long" in events[0]["message"]
+    assert len(events) == 2
+    assert events[0]["type"] == "status"
+    assert events[1]["type"] == "error"
+    assert "too long" in events[1]["message"]
 
 
 # ── Additional edge cases ─────────────────────────────────────────────────────
@@ -266,9 +267,10 @@ async def test_query_retrieve_unexpected_error_yields_sse_error(client):
             assert resp.status_code == 200
             events = await _collect_sse_events(resp)
 
-    assert len(events) == 1
-    assert events[0]["type"] == "error"
-    assert "chroma unreachable" in events[0]["message"]
+    assert len(events) == 2
+    assert events[0]["type"] == "status"
+    assert events[1]["type"] == "error"
+    assert "chroma unreachable" in events[1]["message"]
 
 
 @pytest.mark.asyncio

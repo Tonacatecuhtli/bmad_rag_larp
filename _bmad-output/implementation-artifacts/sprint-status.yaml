@@ -78,4 +78,5 @@ development_status:
   5-1-chat-query-input-and-streaming-answer-display: done
   5-2-citation-cards-and-drive-links: done
   5-3-stop-response-copy-and-error-states: done
+  5-4-streaming-progress-indicators: done
   epic-5-retrospective: optional

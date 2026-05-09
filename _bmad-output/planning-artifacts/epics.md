@@ -668,3 +668,27 @@ So that I have full control over the interaction and am never left waiting on a 
 **Given** the server returns a `{"type": "error", "message": "..."}` SSE event,
 **When** the UI receives it,
 **Then** the error message is displayed in the chat window in a visually distinct style (e.g. red/warning colour) — the query input re-enables after.
+
+### Story 5.4: Streaming Progress Indicators
+
+As a **librarian**,
+I want to see what the system is doing while I wait for an answer,
+So that I know my query is being processed and am not staring at a blank screen for 30–60 seconds.
+
+**Acceptance Criteria:**
+
+**Given** I submit a query,
+**When** the system begins retrieval,
+**Then** a status message "🔍 Durchsuche Wissenskorpus..." appears immediately in the assistant chat bubble.
+
+**Given** retrieval completes,
+**When** the system begins generating the answer,
+**Then** the status message updates to "📚 N relevante Abschnitte gefunden — generiere Antwort..." (with N = actual chunk count).
+
+**Given** the first token arrives from Ollama,
+**When** streaming begins,
+**Then** the status message is replaced by the streaming answer text — no status message persists after tokens appear.
+
+**Given** an error occurs (connection, timeout, server),
+**Then** the status message is cleared and the German error message is shown in the chat (as per Story 5.3 behaviour).
+

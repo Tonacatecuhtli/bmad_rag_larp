@@ -69,22 +69,31 @@ def _make_token_generator(
     """Convert SSE event dicts into a string generator for st.write_stream.
 
     Side effects on state dict (mutated in place):
-      state["citations"] — list of citation event dicts (for Story 5.2)
-      state["error"]     — error message string, or None
+      state["citations"]          — list of citation event dicts (for Story 5.2)
+      state["error"]              — error message string, or None
+      state["status_placeholder"] — if not None, called with .markdown(msg) on status events
 
-    Yields token content strings. Citation and done events are consumed
-    silently. Error events are stored in state["error"] and rendered via
-    st.error() in the streaming block and history loop.
+    Yields token content strings. Citation, status, and done events are consumed
+    silently (status events update the placeholder instead). Error events are stored
+    in state["error"] and rendered via st.error() in the streaming block and history loop.
     """
     for event in events:
         etype = event.get("type")
         if etype == "token":
+            ph = state.get("status_placeholder")
+            if ph is not None:
+                ph.empty()
+                state["status_placeholder"] = None  # prevent double-clear
             yield event.get("content", "")
         elif etype == "citation":
             state["citations"].append(event)
         elif etype == "error":
             state["error"] = event.get("message", "Unbekannter Fehler")
             # Error stored in state only — rendered via st.error() in streaming block and history loop
+        elif etype == "status":
+            ph = state.get("status_placeholder")
+            if ph is not None:
+                ph.markdown(event.get("message", ""))
         # "done" — stream ends naturally; nothing to yield
 
 
@@ -226,7 +235,7 @@ if st.session_state.streaming and st.session_state.pending_query:
         st.session_state.pending_query = None
         st.rerun()
 
-    state: dict = {"citations": [], "error": None}
+    state: dict = {"citations": [], "error": None, "status_placeholder": None}
     try:
         # Append and render user message inside try so duplicates can't accumulate
         # across crash-reruns (finally always clears the pending state).
@@ -237,9 +246,12 @@ if st.session_state.streaming and st.session_state.pending_query:
         # Stream assistant response
         events = _iter_sse_events(q)
         with st.chat_message("assistant"):
+            status_ph = st.empty()
+            state["status_placeholder"] = status_ph
             response_text = st.write_stream(
                 _partial_tracking_gen(_make_token_generator(events, state))
             )
+            status_ph.empty()
             if state["error"]:
                 st.error(state["error"])
 
@@ -253,6 +265,8 @@ if st.session_state.streaming and st.session_state.pending_query:
     except httpx.ConnectError:
         if st.session_state.messages and st.session_state.messages[-1]["role"] == "user":
             st.session_state.messages.pop()
+        if state.get("status_placeholder") is not None:
+            state["status_placeholder"].empty()
         st.session_state.messages.append({
             "role": "assistant",
             "content": "",
@@ -262,6 +276,8 @@ if st.session_state.streaming and st.session_state.pending_query:
     except httpx.ReadTimeout:
         if st.session_state.messages and st.session_state.messages[-1]["role"] == "user":
             st.session_state.messages.pop()
+        if state.get("status_placeholder") is not None:
+            state["status_placeholder"].empty()
         st.session_state.messages.append({
             "role": "assistant",
             "content": "",
@@ -271,6 +287,8 @@ if st.session_state.streaming and st.session_state.pending_query:
     except httpx.HTTPStatusError as exc:
         if st.session_state.messages and st.session_state.messages[-1]["role"] == "user":
             st.session_state.messages.pop()
+        if state.get("status_placeholder") is not None:
+            state["status_placeholder"].empty()
         st.session_state.messages.append({
             "role": "assistant",
             "content": "",
@@ -280,6 +298,8 @@ if st.session_state.streaming and st.session_state.pending_query:
     except Exception:
         if st.session_state.messages and st.session_state.messages[-1]["role"] == "user":
             st.session_state.messages.pop()
+        if state.get("status_placeholder") is not None:
+            state["status_placeholder"].empty()
         st.session_state.messages.append({
             "role": "assistant",
             "content": "",
@@ -287,6 +307,9 @@ if st.session_state.streaming and st.session_state.pending_query:
             "error": "Unerwarteter Fehler — bitte Logs prüfen.",
         })
     finally:
+        # Clear status placeholder for StopException path (BaseException — not caught by except clauses)
+        if state.get("status_placeholder") is not None:
+            state["status_placeholder"].empty()
         # Save partial response if streaming was interrupted (user msg appended but no assistant yet)
         last = st.session_state.messages[-1] if st.session_state.messages else None
         if last and last["role"] == "user":

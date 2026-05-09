@@ -143,9 +143,18 @@ async def query_endpoint(body: QueryRequest, request: Request):
             })
             return
 
+        # Emit first status before acquiring lock — no shared resource needed yet
+        yield json.dumps({"type": "status", "message": "🔍 Durchsuche Wissenskorpus..."})
+
         async with _query_lock:
             try:
                 result = retrieve(body.query_text)
+                n = len(result.chunks)
+                if n == 0:
+                    yield json.dumps({"type": "status", "message": "📚 Keine passenden Abschnitte gefunden."})
+                else:
+                    plural = "r Abschnitt" if n == 1 else " Abschnitte"
+                    yield json.dumps({"type": "status", "message": f"📚 {n} relevante{plural} gefunden — generiere Antwort..."})
                 async for event in generate(body.query_text, result):
                     if await request.is_disconnected():
                         log.info("api.client_disconnected")
