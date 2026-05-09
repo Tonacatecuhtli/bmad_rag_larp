@@ -89,6 +89,33 @@ make test   # run test suite
 make eval   # run ground-truth retrieval evaluation
 ```
 
+### Ground-Truth Evaluation
+
+`make eval` runs `scripts/eval_retrieval.py` against `tests/ground_truth/ground_truth.jsonl`.
+The launch gate is **recall@5 ≥ 0.80** — exit code 0 means MVP is ready for librarians.
+
+**Who writes the queries:** Librarians with corpus domain knowledge. Each entry is a question
+a librarian would actually ask, paired with the filename(s) that should surface in the top-5 results.
+
+**What makes a good adversarial entry:**
+- Invented LARP vocabulary unique to your corpus (proper names, invented spells, faction names)
+- Proper nouns for characters, locations, or artefacts
+- Multi-hop questions that require the right source file to be retrievable
+- Procedural questions ("Wie wird X durchgeführt?") tied to specific rulebook sections
+
+**Format** — one JSON object per line in `tests/ground_truth/ground_truth.jsonl`:
+```json
+{"question": "Was ist die Definition von Magie ohne Einschränkung?", "expected_source_files": ["Inquisitionscodex_Band_III.pdf"]}
+```
+
+`expected_source_files` must exactly match the `filename` as stored in the metadata database.
+See `tests/ground_truth/ground_truth.example.jsonl` for annotated placeholder entries.
+
+**To add new entries:**
+1. Identify a question where you know which source document(s) should appear in the top-5
+2. Confirm the exact filename: `sqlite3 data/metadata.db "SELECT DISTINCT filename FROM chunks"`
+3. Append the entry to `tests/ground_truth/ground_truth.jsonl` and run `make eval`
+
 ## Corpus Management
 
 ### Inspecting & correcting the metadata store

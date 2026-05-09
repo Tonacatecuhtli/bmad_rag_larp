@@ -68,3 +68,8 @@
 - Queued disconnected client executes full `retrieve()`+`generate()` pipeline after lock is released — request that blocks on the lock, disconnects, then unblocks will run `retrieve()` before `is_disconnected()` is checked [`app.py:136`] — consequence of the concurrency gate design; check `is_disconnected()` before `retrieve()` in a future hardening pass
 
 - ~~`QUERY_MAX_LEN=2000` chars may exceed e5-large's 512-token limit for long German compound sentences — sentence-transformers silently truncates. Pre-existing from story 3.1 deferred work. Deferred — typical LARP queries are well under 512 tokens; add token-count guard in a future hardening pass.~~ **Addressed (2026-05-09):** `encoder.count_tokens()` added; `RetrieveResult.query_truncated` flag surfaced on every return path; `retriever.query_truncated` structlog warning emitted with `token_count` / `max_tokens` fields. Story 5.1 (UI) should check `result.query_truncated` and show a banner to the librarian (e.g. *"Deine Anfrage wurde gekürzt — versuche sie zu verkürzen"*).
+
+## Deferred from: code review of 4-4-ground-truth-evaluation-harness (2026-05-09)
+
+- Unhandled `retrieve()` exceptions crash evaluation mid-run — spec explicitly permits ValueError to propagate ("developer error"); other runtime exceptions (DB unavailable, network error) also produce tracebacks; acceptable for a dev CLI tool [`scripts/eval_retrieval.py`]
+- `expected_source_files: []` silently counts as a miss — `bool(set() & top5)` is always False for an empty expected set; unlikely in a librarian-maintained file, no spec constraint covering it [`scripts/eval_retrieval.py:evaluate()`]
