@@ -57,15 +57,22 @@ def query(vector: list[float], n_results: int) -> list[dict]:
 
     Args:
         vector: Query embedding from ``encoder.encode(query, mode="query")``.
-        n_results: Number of results to return.
+        n_results: Number of results to return. Capped at collection size so
+            ChromaDB never receives a request larger than the available index.
 
     Returns:
         List of result dicts, each containing ``chunk_id``, ``distance``,
         ``document``, and all metadata fields stored at upsert time.
+        Returns an empty list when the collection is empty.
     """
-    raw = _get_collection().query(
+    col = _get_collection()
+    available = col.count()
+    if available == 0:
+        return []
+    actual_n = min(n_results, available)
+    raw = col.query(
         query_embeddings=[vector],
-        n_results=n_results,
+        n_results=actual_n,
         include=["metadatas", "documents", "distances"],
     )
     results = []

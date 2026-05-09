@@ -51,3 +51,7 @@
 - `query()` silently returns fewer results than `n_results` when collection size < n_results with no signal to caller [`rag_nord/index/chroma.py`] — Story 4 retriever can handle variable-length results
 - `chunk_text` has no upper-bound size guard before SQLite write — chunker's sliding window bounds tokens; direct DB writes are internal only
 - `_model` singleton in `encoder.py` has the same TOCTOU threading race as `_collection` — pre-existing issue not introduced by this story
+
+## Deferred from: code review of 4-1-retriever-semantic-search-and-fallback (2026-05-09)
+
+- ~~`QUERY_MAX_LEN=2000` chars may exceed e5-large's 512-token limit for long German compound sentences — sentence-transformers silently truncates. Pre-existing from story 3.1 deferred work. Deferred — typical LARP queries are well under 512 tokens; add token-count guard in a future hardening pass.~~ **Addressed (2026-05-09):** `encoder.count_tokens()` added; `RetrieveResult.query_truncated` flag surfaced on every return path; `retriever.query_truncated` structlog warning emitted with `token_count` / `max_tokens` fields. Story 5.1 (UI) should check `result.query_truncated` and show a banner to the librarian (e.g. *"Deine Anfrage wurde gekürzt — versuche sie zu verkürzen"*).

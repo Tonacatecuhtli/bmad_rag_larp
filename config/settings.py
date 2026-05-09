@@ -33,6 +33,8 @@ class Settings(BaseSettings):
 
     # ── Retrieval ────────────────────────────────────────────────────────────
     RETRIEVAL_TOP_K: int = Field(default=10, gt=0)
+    QUERY_MAX_LEN: int = Field(default=2000, gt=0)
+    EMBEDDING_MAX_TOKENS: int = Field(default=512, gt=0)
     PROMPT_TEMPLATE_PATH: str = "config/prompts/default.jinja2"
 
     # ── Vector Store ─────────────────────────────────────────────────────────

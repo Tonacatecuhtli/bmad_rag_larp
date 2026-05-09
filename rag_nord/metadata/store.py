@@ -234,5 +234,34 @@ def get_all_chunks() -> list[ChunkRecord]:
 
 
 
+def search_chunks_by_text(search_text: str, limit: int = 10) -> list[ChunkRecord]:
+    """Case-insensitive substring search across all chunk_text values.
+
+    Fallback retrieval path for FR17 — used when semantic search returns
+    no results (invented proper nouns with no embedding anchor).
+    LIKE metacharacters in ``search_text`` are escaped so user input is
+    treated as a literal substring, never as a wildcard pattern.
+    Returns up to ``limit`` results; order is undefined (SQLite scan order).
+    """
+    escaped = search_text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    with _get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM chunks WHERE lower(chunk_text) LIKE lower(?) ESCAPE '\\' LIMIT ?",
+            (f"%{escaped}%", limit),
+        ).fetchall()
+    return [ChunkRecord(
+        chunk_id=row["chunk_id"],
+        source_file_id=row["source_file_id"],
+        filename=row["filename"],
+        web_view_link=row["web_view_link"],
+        page_number=row["page_number"],
+        chunk_index=row["chunk_index"],
+        token_count=row["token_count"],
+        content_hash=row["content_hash"],
+        ingest_timestamp=row["ingest_timestamp"],
+        chunk_text=row["chunk_text"],
+    ) for row in rows]
+
+
 # ── Module-level init — schema guaranteed on first import ─────────────────────
 init_db()
