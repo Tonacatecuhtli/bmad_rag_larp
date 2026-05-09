@@ -15,6 +15,7 @@ SSE event schema (dicts, not strings — FastAPI app serialises):
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import AsyncGenerator
 
@@ -33,6 +34,16 @@ _template_cache: jinja2.Template | None = None
 # Exact phrase the prompt instructs the LLM to return when the answer is absent.
 # Citations are suppressed when the full response matches this sentinel.
 _NO_ANSWER_SENTINEL = "Diese Information ist im Korpus nicht vorhanden."
+
+
+def _parse_cited_indices(text: str) -> set[int]:
+    """Return the set of 1-based chunk indices referenced as [N] in the LLM response.
+
+    The context is formatted with headers like '[1] filename ...' so the LLM
+    naturally back-references those numbers in its answer.  Returns an empty
+    set when no references are found (caller should fall back to all chunks).
+    """
+    return {int(m) for m in re.findall(r"\[(\d+)\]", text)}
 
 
 def _get_template() -> jinja2.Template:
@@ -158,8 +169,19 @@ async def generate(query_text: str, result: RetrieveResult) -> AsyncGenerator[di
         # phrase mid-text still surfaces its citations.
         full_response = "".join(response_tokens).strip()
         if not full_response.startswith(_NO_ANSWER_SENTINEL):
-            # AC3: emit citations after stream completes — metadata only, never from LLM output
-            for citation in _build_citations(result.chunks):
+            # AC3: emit only the chunks the LLM explicitly cited ([N] references).
+            # Falls back to all retrieved chunks when the LLM cited nothing explicitly,
+            # so a response without bracket references still surfaces its sources.
+            cited = _parse_cited_indices(full_response)
+            if cited:
+                chunks_to_cite = [
+                    c for i, c in enumerate(result.chunks, start=1) if i in cited
+                ]
+                log.info("generator.citations_filtered", cited=sorted(cited),
+                         total=len(result.chunks), kept=len(chunks_to_cite))
+            else:
+                chunks_to_cite = result.chunks
+            for citation in _build_citations(chunks_to_cite):
                 yield citation
 
     except httpx.TimeoutException:
