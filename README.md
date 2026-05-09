@@ -90,6 +90,8 @@ make eval   # run ground-truth retrieval evaluation
 make ui     # start Streamlit chat UI on http://localhost:8501 (requires make serve)
 ```
 
+> **Citation links** open the source document in Google Drive — ensure you are signed into a Google account with access to the corpus folder.
+
 ### Ground-Truth Evaluation
 
 `make eval` runs `scripts/eval_retrieval.py` against `tests/ground_truth/ground_truth.jsonl`.

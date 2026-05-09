@@ -78,3 +78,8 @@
 
 - `_iter_sse_events` has zero unit test coverage — spec explicitly said to skip httpx mocking; Story 5.3 adds try/except around this function and is the right place to add respx-mocked tests [`tests/test_ui.py`]
 - Error text yielded by `_make_token_generator` stored as assistant message content in `st.session_state.messages` — interim pattern; Story 5.3 owns proper error display/separation [`ui/app.py:_make_token_generator`]
+
+## Deferred from: code review of 5-2-citation-cards-and-drive-links (2026-05-09)
+
+- `st.caption` renders Markdown — a snippet containing `[text](url)` syntax becomes a live clickable link; LARP corpus is controlled content so risk is minimal; harden with `st.text` or markdown-escaping in Story 5.3 [`ui/app.py:_render_citation_cards`]
+- Only one of `page_start`/`page_end` present → the available page number is silently dropped; API schema guarantees both or neither so this is a server-side bug scenario; guard can be added as a minor hardening pass [`ui/app.py:_citation_card_html`]

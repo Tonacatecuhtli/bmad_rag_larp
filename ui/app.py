@@ -10,6 +10,7 @@ Architecture constraints:
 """
 from __future__ import annotations
 
+import html as _html
 import json
 from collections.abc import Generator, Iterable
 
@@ -86,7 +87,70 @@ def _make_token_generator(
         # "done" — stream ends naturally; nothing to yield
 
 
-# ── Streamlit app ─────────────────────────────────────────────────────────────
+# ── Citation card helpers ─────────────────────────────────────────────────────
+
+
+def _citation_card_html(c: dict) -> str:
+    """Return the markdown/HTML string for a single citation card.
+
+    Pure function — no Streamlit calls. Handles all missing/None fields gracefully.
+    Drive link rendered as target="_blank" anchor; Drive handles permission errors (FR29).
+    """
+    filename = _html.escape(c.get("filename") or "Unbekannte Datei")
+    page_start = c.get("page_start")
+    page_end = c.get("page_end")
+    url = _html.escape(c.get("web_view_link") or "", quote=True)
+
+    if page_start is not None and page_end is not None and page_start <= page_end:
+        page_label = (
+            f"S.&nbsp;{page_start}"
+            if page_start == page_end
+            else f"S.&nbsp;{page_start}–{page_end}"
+        )
+    else:
+        page_label = ""
+
+    if url:
+        name_part = (
+            f'<a href="{url}" target="_blank" rel="noopener noreferrer">{filename}</a>'
+        )
+    else:
+        name_part = filename
+
+    parts = ["📄", name_part]
+    if page_label:
+        parts.append(f"({page_label})")
+    return " ".join(parts)
+
+
+def _render_citation_cards(citations: list[dict]) -> None:
+    """Render citation cards below an assistant message.
+
+    Shows first 5 inline; wraps overflow in a collapsed expander (FR28).
+    No-op if citations is empty (AC4).
+    """
+    if not citations:
+        return
+
+    def _render_one(c: dict) -> None:
+        st.markdown(_citation_card_html(c), unsafe_allow_html=True)
+        snippet = c.get("snippet")
+        if snippet:
+            st.caption(f'"{snippet}"')
+
+    visible = citations[:5]
+    overflow = citations[5:]
+
+    for c in visible:
+        _render_one(c)
+
+    if overflow:
+        with st.expander(f"Weitere {len(overflow)} Quellen anzeigen"):
+            for c in overflow:
+                _render_one(c)
+
+
+
 
 st.set_page_config(
     page_title="Rag Nord — LARP Wissenssuche",
@@ -110,7 +174,8 @@ if "pending_query" not in st.session_state:
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.write(msg["content"])
-        # Story 5.2: citation card rendering inserted here
+        if msg["role"] == "assistant":
+            _render_citation_cards(msg.get("citations", []))
 
 # ── Query input ───────────────────────────────────────────────────────────────
 
