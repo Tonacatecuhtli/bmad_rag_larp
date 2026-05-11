@@ -159,3 +159,10 @@ If a run is aborted and leaves a stale lock:
 ```bash
 rm data/.ingest.lock
 ```
+
+# Todo
+1. WebUi stop option doesn't work.
+   * we just see 503 but it doesn't seem to recover from that
+   * also it doesn't show the message that lead to the 503 so you are left guessing
+2. "Kopieren" doesn't work
+   * Or at least I can't use it in the system clipboard to paste to e.g. a text file
