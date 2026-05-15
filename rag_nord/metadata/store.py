@@ -4,8 +4,11 @@ All other modules must use the public functions in this module.
 No other module may import sqlite3 or hold a DB connection directly.
 """
 import contextlib
+import json
 import sqlite3
+import uuid
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -82,6 +85,25 @@ def init_db() -> None:
         except sqlite3.OperationalError as exc:
             if "duplicate column name" not in str(exc):
                 raise
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS conversations (
+                id          TEXT PRIMARY KEY,
+                title       TEXT,
+                created_at  TEXT NOT NULL,
+                updated_at  TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS conversation_messages (
+                id              TEXT PRIMARY KEY,
+                conversation_id TEXT NOT NULL,
+                role            TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
+                content         TEXT NOT NULL,
+                citations       TEXT,
+                created_at      TEXT NOT NULL,
+                FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+            )
+        """)
 
 
 # ── Data records ──────────────────────────────────────────────────────────────
@@ -261,6 +283,139 @@ def search_chunks_by_text(search_text: str, limit: int = 10) -> list[ChunkRecord
         ingest_timestamp=row["ingest_timestamp"],
         chunk_text=row["chunk_text"],
     ) for row in rows]
+
+
+
+# ── Conversation API ──────────────────────────────────────────────────────────
+
+def create_conversation() -> str:
+    """Create a new conversation and return its UUID."""
+    conv_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    with _get_connection() as conn:
+        conn.execute(
+            "INSERT INTO conversations (id, title, created_at, updated_at) VALUES (?, NULL, ?, ?)",
+            (conv_id, now, now),
+        )
+    return conv_id
+
+
+def append_message(
+    conversation_id: str,
+    role: str,
+    content: str,
+    citations: Optional[list] = None,
+) -> str:
+    """Append a message to a conversation; refresh conversation updated_at. Returns message UUID."""
+    msg_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    citations_json = json.dumps(citations) if citations is not None else None
+    with _get_connection() as conn:
+        conn.execute(
+            """INSERT INTO conversation_messages
+               (id, conversation_id, role, content, citations, created_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (msg_id, conversation_id, role, content, citations_json, now),
+        )
+        conn.execute(
+            "UPDATE conversations SET updated_at=? WHERE id=?",
+            (now, conversation_id),
+        )
+    return msg_id
+
+
+def update_conversation_title(conversation_id: str, title: str) -> None:
+    """Set the title of a conversation and refresh updated_at."""
+    now = datetime.now(timezone.utc).isoformat()
+    with _get_connection() as conn:
+        conn.execute(
+            "UPDATE conversations SET title=?, updated_at=? WHERE id=?",
+            (title, now, conversation_id),
+        )
+
+
+def list_conversations() -> list[dict]:
+    """Return all conversations ordered by updated_at DESC."""
+    with _get_connection() as conn:
+        rows = conn.execute(
+            "SELECT id, title, created_at, updated_at FROM conversations ORDER BY updated_at DESC"
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_conversation_messages(conversation_id: str) -> list[dict]:
+    """Return all messages for a conversation ordered by created_at ASC.
+
+    The ``citations`` field is deserialized from JSON to a Python list;
+    NULL citations become an empty list.
+    """
+    with _get_connection() as conn:
+        rows = conn.execute(
+            """SELECT id, conversation_id, role, content, citations, created_at
+               FROM conversation_messages
+               WHERE conversation_id=?
+               ORDER BY created_at ASC""",
+            (conversation_id,),
+        ).fetchall()
+    result = []
+    for row in rows:
+        msg = dict(row)
+        msg["citations"] = json.loads(msg["citations"]) if msg["citations"] else []
+        result.append(msg)
+    return result
+
+
+def delete_conversation(conversation_id: str) -> None:
+    """Delete a conversation and all its messages (CASCADE). No-op if not found."""
+    with _get_connection() as conn:
+        conn.execute("DELETE FROM conversations WHERE id=?", (conversation_id,))
+
+
+def migrate_chat_history_json() -> None:
+    """Import legacy data/chat_history.json into the conversations table.
+
+    Each entry in the JSON list must have ``role`` and ``content`` keys.
+    ``citations`` is preserved if present. The file is renamed to
+    ``chat_history.json.migrated`` on success. No-op if the file does not exist
+    or if the JSON root is not a list.
+
+    All DB writes occur in a single transaction — the operation is atomic.
+    """
+    chat_path = Path("data/chat_history.json")
+    if not chat_path.exists():
+        return
+
+    entries = json.loads(chat_path.read_text(encoding="utf-8"))
+    if not isinstance(entries, list):
+        log.warning(
+            "store.migration_skipped",
+            reason="chat_history.json root is not a list",
+            type=type(entries).__name__,
+        )
+        return
+
+    conv_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+
+    with _get_connection() as conn:
+        conn.execute(
+            "INSERT INTO conversations (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+            (conv_id, "Importierte Unterhaltung", now, now),
+        )
+        for entry in entries:
+            msg_id = str(uuid.uuid4())
+            msg_time = datetime.now(timezone.utc).isoformat()
+            citations = entry.get("citations")
+            citations_json = json.dumps(citations) if citations is not None else None
+            conn.execute(
+                """INSERT INTO conversation_messages
+                   (id, conversation_id, role, content, citations, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (msg_id, conv_id, entry["role"], entry["content"], citations_json, msg_time),
+            )
+
+    chat_path.rename(chat_path.with_suffix(".json.migrated"))
+    log.info("store.migration_complete", message_count=len(entries))
 
 
 # ── Module-level init — schema guaranteed on first import ─────────────────────

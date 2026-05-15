@@ -326,3 +326,325 @@ class TestSuppressFile:
         with patch.object(tmp_store, "log") as mock_log:
             tmp_store.suppress_file("does-not-exist")
         mock_log.warning.assert_called_once()
+
+
+# ── Conversation schema tests ─────────────────────────────────────────────────
+
+class TestConversationSchema:
+    def test_conversations_table_exists(self, tmp_store):
+        conn = sqlite3.connect(tmp_store.DB_PATH)
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        conn.close()
+        assert "conversations" in tables
+
+    def test_conversation_messages_table_exists(self, tmp_store):
+        conn = sqlite3.connect(tmp_store.DB_PATH)
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        conn.close()
+        assert "conversation_messages" in tables
+
+    def test_conversations_columns(self, tmp_store):
+        conn = sqlite3.connect(tmp_store.DB_PATH)
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(conversations)").fetchall()}
+        conn.close()
+        assert {"id", "title", "created_at", "updated_at"} <= cols
+
+    def test_conversation_messages_columns(self, tmp_store):
+        conn = sqlite3.connect(tmp_store.DB_PATH)
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(conversation_messages)").fetchall()}
+        conn.close()
+        assert {"id", "conversation_id", "role", "content", "citations", "created_at"} <= cols
+
+    def test_conversation_tables_idempotent(self, tmp_store):
+        tmp_store.init_db()
+        tmp_store.init_db()
+        conn = sqlite3.connect(tmp_store.DB_PATH)
+        tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+        conn.close()
+        assert tables.count("conversations") == 1
+        assert tables.count("conversation_messages") == 1
+
+    def test_role_check_constraint(self, tmp_store):
+        """Inserting an invalid role must raise an IntegrityError."""
+        conv_id = tmp_store.create_conversation()
+        with pytest.raises(sqlite3.IntegrityError):
+            with tmp_store._get_connection() as conn:
+                import uuid as _uuid
+                from datetime import datetime, timezone
+                conn.execute(
+                    "INSERT INTO conversation_messages (id, conversation_id, role, content, citations, created_at) VALUES (?,?,?,?,?,?)",
+                    (str(_uuid.uuid4()), conv_id, "system", "bad role", None, datetime.now(timezone.utc).isoformat()),
+                )
+
+    def test_fk_cascade_present(self, tmp_store):
+        """Deleting a conversation must remove its messages (FK CASCADE)."""
+        conv_id = tmp_store.create_conversation()
+        tmp_store.append_message(conv_id, "user", "hello")
+        tmp_store.delete_conversation(conv_id)
+        conn = sqlite3.connect(tmp_store.DB_PATH)
+        conn.execute("PRAGMA foreign_keys = ON")
+        count = conn.execute(
+            "SELECT COUNT(*) FROM conversation_messages WHERE conversation_id=?", (conv_id,)
+        ).fetchone()[0]
+        conn.close()
+        assert count == 0
+
+
+# ── create_conversation tests ─────────────────────────────────────────────────
+
+class TestCreateConversation:
+    def test_returns_string(self, tmp_store):
+        conv_id = tmp_store.create_conversation()
+        assert isinstance(conv_id, str)
+
+    def test_returns_valid_uuid(self, tmp_store):
+        import uuid as _uuid
+        conv_id = tmp_store.create_conversation()
+        _uuid.UUID(conv_id)  # raises ValueError if invalid
+
+    def test_row_exists_in_db(self, tmp_store):
+        conv_id = tmp_store.create_conversation()
+        conn = sqlite3.connect(tmp_store.DB_PATH)
+        row = conn.execute("SELECT id FROM conversations WHERE id=?", (conv_id,)).fetchone()
+        conn.close()
+        assert row is not None
+
+    def test_title_is_null(self, tmp_store):
+        conv_id = tmp_store.create_conversation()
+        conn = sqlite3.connect(tmp_store.DB_PATH)
+        row = conn.execute("SELECT title FROM conversations WHERE id=?", (conv_id,)).fetchone()
+        conn.close()
+        assert row[0] is None
+
+    def test_timestamps_set(self, tmp_store):
+        conv_id = tmp_store.create_conversation()
+        conn = sqlite3.connect(tmp_store.DB_PATH)
+        row = conn.execute("SELECT created_at, updated_at FROM conversations WHERE id=?", (conv_id,)).fetchone()
+        conn.close()
+        assert row[0] is not None
+        assert row[1] is not None
+
+    def test_multiple_conversations_distinct_ids(self, tmp_store):
+        ids = {tmp_store.create_conversation() for _ in range(5)}
+        assert len(ids) == 5
+
+
+# ── append_message tests ──────────────────────────────────────────────────────
+
+class TestAppendMessage:
+    def test_message_stored(self, tmp_store):
+        conv_id = tmp_store.create_conversation()
+        tmp_store.append_message(conv_id, "user", "Guten Tag")
+        conn = sqlite3.connect(tmp_store.DB_PATH)
+        count = conn.execute("SELECT COUNT(*) FROM conversation_messages WHERE conversation_id=?", (conv_id,)).fetchone()[0]
+        conn.close()
+        assert count == 1
+
+    def test_returns_string_uuid(self, tmp_store):
+        import uuid as _uuid
+        conv_id = tmp_store.create_conversation()
+        msg_id = tmp_store.append_message(conv_id, "user", "hello")
+        _uuid.UUID(msg_id)
+
+    def test_citations_stored_as_json(self, tmp_store):
+        conv_id = tmp_store.create_conversation()
+        citations = [{"filename": "Codex.pdf", "page_start": 3}]
+        tmp_store.append_message(conv_id, "assistant", "answer", citations=citations)
+        conn = sqlite3.connect(tmp_store.DB_PATH)
+        row = conn.execute("SELECT citations FROM conversation_messages WHERE conversation_id=?", (conv_id,)).fetchone()
+        conn.close()
+        import json as _json
+        assert _json.loads(row[0]) == citations
+
+    def test_citations_none_stored_as_null(self, tmp_store):
+        conv_id = tmp_store.create_conversation()
+        tmp_store.append_message(conv_id, "user", "no cites", citations=None)
+        conn = sqlite3.connect(tmp_store.DB_PATH)
+        row = conn.execute("SELECT citations FROM conversation_messages WHERE conversation_id=?", (conv_id,)).fetchone()
+        conn.close()
+        assert row[0] is None
+
+    def test_updated_at_refreshed(self, tmp_store):
+        import time
+        conv_id = tmp_store.create_conversation()
+        conn = sqlite3.connect(tmp_store.DB_PATH)
+        before = conn.execute("SELECT updated_at FROM conversations WHERE id=?", (conv_id,)).fetchone()[0]
+        conn.close()
+        time.sleep(0.01)
+        tmp_store.append_message(conv_id, "user", "msg")
+        conn = sqlite3.connect(tmp_store.DB_PATH)
+        after = conn.execute("SELECT updated_at FROM conversations WHERE id=?", (conv_id,)).fetchone()[0]
+        conn.close()
+        assert after >= before
+
+    def test_role_preserved(self, tmp_store):
+        conv_id = tmp_store.create_conversation()
+        tmp_store.append_message(conv_id, "assistant", "response")
+        conn = sqlite3.connect(tmp_store.DB_PATH)
+        row = conn.execute("SELECT role FROM conversation_messages WHERE conversation_id=?", (conv_id,)).fetchone()
+        conn.close()
+        assert row[0] == "assistant"
+
+
+# ── list_conversations tests ──────────────────────────────────────────────────
+
+class TestListConversations:
+    def test_empty_returns_empty_list(self, tmp_store):
+        assert tmp_store.list_conversations() == []
+
+    def test_returns_list_of_dicts(self, tmp_store):
+        tmp_store.create_conversation()
+        result = tmp_store.list_conversations()
+        assert isinstance(result, list)
+        assert isinstance(result[0], dict)
+
+    def test_dict_keys(self, tmp_store):
+        tmp_store.create_conversation()
+        result = tmp_store.list_conversations()
+        assert {"id", "title", "created_at", "updated_at"} <= result[0].keys()
+
+    def test_ordered_by_updated_at_desc(self, tmp_store):
+        import time
+        id1 = tmp_store.create_conversation()
+        time.sleep(0.01)
+        id2 = tmp_store.create_conversation()
+        time.sleep(0.01)
+        # Touch id1 to make it most-recently-updated
+        tmp_store.append_message(id1, "user", "bump")
+        result = tmp_store.list_conversations()
+        assert result[0]["id"] == id1
+        assert result[1]["id"] == id2
+
+
+# ── get_conversation_messages tests ──────────────────────────────────────────
+
+class TestGetConversationMessages:
+    def test_empty_conversation_returns_empty_list(self, tmp_store):
+        conv_id = tmp_store.create_conversation()
+        assert tmp_store.get_conversation_messages(conv_id) == []
+
+    def test_messages_returned_in_order(self, tmp_store):
+        import time
+        conv_id = tmp_store.create_conversation()
+        tmp_store.append_message(conv_id, "user", "first")
+        time.sleep(0.01)
+        tmp_store.append_message(conv_id, "assistant", "second")
+        msgs = tmp_store.get_conversation_messages(conv_id)
+        assert msgs[0]["content"] == "first"
+        assert msgs[1]["content"] == "second"
+
+    def test_citations_deserialized_to_list(self, tmp_store):
+        conv_id = tmp_store.create_conversation()
+        citations = [{"filename": "Codex.pdf"}]
+        tmp_store.append_message(conv_id, "assistant", "ans", citations=citations)
+        msgs = tmp_store.get_conversation_messages(conv_id)
+        assert msgs[0]["citations"] == citations
+
+    def test_null_citations_returns_empty_list(self, tmp_store):
+        conv_id = tmp_store.create_conversation()
+        tmp_store.append_message(conv_id, "user", "no cites", citations=None)
+        msgs = tmp_store.get_conversation_messages(conv_id)
+        assert msgs[0]["citations"] == []
+
+    def test_dict_keys_present(self, tmp_store):
+        conv_id = tmp_store.create_conversation()
+        tmp_store.append_message(conv_id, "user", "hello")
+        msg = tmp_store.get_conversation_messages(conv_id)[0]
+        assert {"id", "conversation_id", "role", "content", "citations", "created_at"} <= msg.keys()
+
+    def test_unknown_conversation_returns_empty_list(self, tmp_store):
+        assert tmp_store.get_conversation_messages("nonexistent-id") == []
+
+
+# ── delete_conversation tests ─────────────────────────────────────────────────
+
+class TestDeleteConversation:
+    def test_deletes_conversation_row(self, tmp_store):
+        conv_id = tmp_store.create_conversation()
+        tmp_store.delete_conversation(conv_id)
+        assert tmp_store.list_conversations() == []
+
+    def test_cascade_deletes_messages(self, tmp_store):
+        conv_id = tmp_store.create_conversation()
+        tmp_store.append_message(conv_id, "user", "hello")
+        tmp_store.delete_conversation(conv_id)
+        assert tmp_store.get_conversation_messages(conv_id) == []
+
+    def test_noop_on_missing_id(self, tmp_store):
+        """Deleting a non-existent id must not raise."""
+        tmp_store.delete_conversation("does-not-exist")
+
+    def test_does_not_delete_other_conversations(self, tmp_store):
+        id1 = tmp_store.create_conversation()
+        id2 = tmp_store.create_conversation()
+        tmp_store.delete_conversation(id1)
+        remaining = [c["id"] for c in tmp_store.list_conversations()]
+        assert id2 in remaining
+        assert id1 not in remaining
+
+
+# ── migrate_chat_history_json tests ──────────────────────────────────────────
+
+class TestMigrateChatHistoryJson:
+    def test_noop_when_file_absent(self, tmp_store, tmp_path, monkeypatch):
+        """No conversations created and no error when chat_history.json is missing."""
+        monkeypatch.chdir(tmp_path)
+        tmp_store.migrate_chat_history_json()
+        assert tmp_store.list_conversations() == []
+
+    def test_noop_when_json_root_is_not_a_list(self, tmp_store, tmp_path, monkeypatch):
+        """No conversations created and no error when JSON root is not a list."""
+        import json as _json
+        monkeypatch.chdir(tmp_path)
+        chat_path = tmp_path / "data" / "chat_history.json"
+        chat_path.parent.mkdir(parents=True)
+        chat_path.write_text(_json.dumps({"role": "user", "content": "oops"}), encoding="utf-8")
+        tmp_store.migrate_chat_history_json()
+        assert tmp_store.list_conversations() == []
+        assert chat_path.exists(), "file must not be renamed when migration is skipped"
+
+    def test_imports_messages(self, tmp_store, tmp_path, monkeypatch):
+        import json as _json
+        monkeypatch.chdir(tmp_path)
+        chat_path = tmp_path / "data" / "chat_history.json"
+        chat_path.parent.mkdir(parents=True)
+        entries = [
+            {"role": "user", "content": "Was ist Shadowrun?", "citations": [], "error": None, "status_messages": []},
+            {"role": "assistant", "content": "Shadowrun ist ein...", "citations": [{"filename": "SR.pdf"}], "error": None, "status_messages": []},
+        ]
+        chat_path.write_text(_json.dumps(entries), encoding="utf-8")
+        tmp_store.migrate_chat_history_json()
+        convs = tmp_store.list_conversations()
+        assert len(convs) == 1
+        assert convs[0]["title"] == "Importierte Unterhaltung"
+        msgs = tmp_store.get_conversation_messages(convs[0]["id"])
+        assert len(msgs) == 2
+        assert msgs[0]["role"] == "user"
+        assert msgs[0]["citations"] == [], "empty list citations must survive round-trip"
+        assert msgs[1]["citations"] == [{"filename": "SR.pdf"}]
+
+    def test_bad_role_is_atomic_no_orphan(self, tmp_store, tmp_path, monkeypatch):
+        """An invalid role in the JSON must roll back entirely — no orphan conversation."""
+        import json as _json
+        monkeypatch.chdir(tmp_path)
+        chat_path = tmp_path / "data" / "chat_history.json"
+        chat_path.parent.mkdir(parents=True)
+        entries = [
+            {"role": "user", "content": "hello"},
+            {"role": "system", "content": "bad role"},  # violates CHECK constraint
+        ]
+        chat_path.write_text(_json.dumps(entries), encoding="utf-8")
+        with pytest.raises(Exception):
+            tmp_store.migrate_chat_history_json()
+        assert tmp_store.list_conversations() == [], "no orphan conversation after rollback"
+        assert chat_path.exists(), "file must not be renamed when migration fails"
+
+    def test_file_renamed_after_migration(self, tmp_store, tmp_path, monkeypatch):
+        import json as _json
+        monkeypatch.chdir(tmp_path)
+        chat_path = tmp_path / "data" / "chat_history.json"
+        chat_path.parent.mkdir(parents=True)
+        chat_path.write_text(_json.dumps([{"role": "user", "content": "hi", "citations": None}]), encoding="utf-8")
+        tmp_store.migrate_chat_history_json()
+        assert not chat_path.exists()
+        assert (tmp_path / "data" / "chat_history.json.migrated").exists()

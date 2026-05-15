@@ -1,5 +1,5 @@
 # generated: 2026-05-06
-# last_updated: 2026-05-09
+# last_updated: 2026-05-15
 # project: bmad_rag_larp
 # project_key: NOKEY
 # tracking_system: file-system
@@ -82,8 +82,8 @@ development_status:
   epic-5-retrospective: optional
 
   # ── Epic 6: Multi-Turn Conversation & Session Management ──────────────────
-  epic-6: backlog
-  6-1-sqlite-conversation-store: backlog
+  epic-6: in-progress
+  6-1-sqlite-conversation-store: done
   6-2-api-history-support-and-chat-mode: backlog
   6-3-query-rewriter: backlog
   6-4-ui-conversation-management: backlog

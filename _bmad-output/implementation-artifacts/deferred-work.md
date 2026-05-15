@@ -102,3 +102,8 @@
 
 - `st.caption` renders Markdown — a snippet containing `[text](url)` syntax becomes a live clickable link; LARP corpus is controlled content so risk is minimal; harden with `st.text` or markdown-escaping in Story 5.3 [`ui/app.py:_render_citation_cards`]
 - Only one of `page_start`/`page_end` present → the available page number is silently dropped; API schema guarantees both or neither so this is a server-side bug scenario; guard can be added as a minor hardening pass [`ui/app.py:_citation_card_html`]
+
+## Deferred from: code review of 6-1-sqlite-conversation-store (2026-05-15)
+
+- **Non-deterministic message ordering for same-microsecond timestamps** — `ORDER BY created_at ASC` has no tiebreaker column; two rapid `append_message` calls sharing the same timestamp produce undefined ordering. Requires schema change (e.g. adding a `sequence INTEGER` column or using `ROWID` in `ORDER BY`). [rag_nord/metadata/store.py:get_conversation_messages]
+- **`update_conversation_title` has no not-found log warning** — inconsistent with `suppress_file`, which logs a warning when `rowcount == 0`. Low priority quality improvement for consistency. [rag_nord/metadata/store.py:update_conversation_title]
