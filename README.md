@@ -166,3 +166,4 @@ rm data/.ingest.lock
    * also it doesn't show the message that lead to the 503 so you are left guessing
 2. "Kopieren" doesn't work
    * Or at least I can't use it in the system clipboard to paste to e.g. a text file
+3. Add numbers to source list so the ones in the message can be easily referencesd and the user doensn't need to manually count 
