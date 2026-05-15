@@ -57,6 +57,18 @@ async def client():
             yield c
 
 
+@pytest.fixture(autouse=True)
+def bypass_rewriter():
+    """Prevent rewriter from making Ollama calls in existing tests.
+
+    The rewriter is pass-through (returns original query) so retrieve() and
+    generate() still receive the expected query string in all tests that don't
+    explicitly test rewriter integration.
+    """
+    with patch("rag_nord.api.app.rewrite_query", side_effect=lambda q, h: q):
+        yield
+
+
 def _mock_ollama_client(model_name: str | None = None):
     """Build a mock httpx.AsyncClient that returns a valid /api/tags response."""
     from config.settings import settings
@@ -370,3 +382,53 @@ async def test_history_missing_role_rejected(client):
         json={"query": "test", "history": [{"content": "Was ist Magie?"}]},
     )
     assert resp.status_code == 422
+
+
+# ── Story 6-3 — query rewriter integration ───────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_rewriter_called_with_history_before_retrieve(client):
+    """rewrite_query called before retrieve(); generate() receives original query_text (AC5)."""
+    captured = {}
+    call_order = []
+
+    async def _capturing_rewriter(query, history):
+        call_order.append("rewrite")
+        captured["rewrite_query"] = query
+        captured["rewrite_history"] = history
+        return "Gawans Bruder"  # simulate a rewrite
+
+    def _capturing_retrieve(query):
+        call_order.append("retrieve")
+        captured["retrieve_query"] = query
+        return _make_result()
+
+    async def _capturing_generate(query, result, history=None):
+        captured["generate_query"] = query
+        yield {"type": "token", "content": "ok"}
+        yield {"type": "done"}
+
+    history_payload = [
+        {"role": "user", "content": "Wer ist Gawan?"},
+        {"role": "assistant", "content": "Gawan ist ein Shadowrunner."},
+    ]
+
+    with patch("rag_nord.api.app.rewrite_query", side_effect=_capturing_rewriter):
+        with patch("rag_nord.api.app.retrieve", side_effect=_capturing_retrieve):
+            with patch("rag_nord.api.app.generate", side_effect=_capturing_generate):
+                async with client.stream(
+                    "POST",
+                    "/api/query",
+                    json={"query": "Und sein Bruder?", "history": history_payload},
+                ) as resp:
+                    assert resp.status_code == 200
+                    await _collect_sse_events(resp)
+
+    # rewrite receives original query
+    assert captured["rewrite_query"] == "Und sein Bruder?"
+    assert captured["rewrite_history"] == history_payload
+    # retrieve receives the REWRITTEN query (AC5)
+    assert captured["retrieve_query"] == "Gawans Bruder"
+    # generate receives the ORIGINAL query_text (AC5)
+    assert captured["generate_query"] == "Und sein Bruder?"
+    assert call_order.index("rewrite") < call_order.index("retrieve")

@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     RETRIEVAL_DISTANCE_THRESHOLD: float = Field(default=0.5, ge=0.0, le=2.0)
     QUERY_MAX_LEN: int = Field(default=2000, gt=0)
     EMBEDDING_MAX_TOKENS: int = Field(default=512, gt=0)
+    QUERY_REWRITE_ENABLED: bool = True
     PROMPT_TEMPLATE_PATH: str = "config/prompts/default.jinja2"
     CHAT_SYSTEM_PROMPT_PATH: str = "config/prompts/chat_system.jinja2"
 

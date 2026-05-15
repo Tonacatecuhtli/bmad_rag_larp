@@ -35,7 +35,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 
 generated: 2026-05-06
-last_updated: 2026-05-09
+last_updated: 2026-05-15
 project: bmad_rag_larp
 project_key: NOKEY
 tracking_system: file-system
@@ -85,7 +85,7 @@ development_status:
   epic-6: in-progress
   6-1-sqlite-conversation-store: done
   6-2-api-history-support-and-chat-mode: done
-  6-3-query-rewriter: backlog
+  6-3-query-rewriter: done
   6-4-ui-conversation-management: backlog
   6-5-context-slider-and-history-wiring: backlog
   epic-6-retrospective: optional

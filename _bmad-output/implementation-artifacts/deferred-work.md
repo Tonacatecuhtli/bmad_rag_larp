@@ -112,3 +112,7 @@
 
 - **Jinja2 `autoescape=False` SSTI via corpus content** — `_get_template()` and `_get_chat_template()` both use `autoescape=False`, meaning Jinja2 syntax embedded in indexed corpus chunks would be evaluated as template code. Pre-existing in the generate path; not introduced by story 6-2. Fix requires either `autoescape=True` (breaks `{{ }}` variables) or using `jinja2.Markup` / `escape()` on the context variable before rendering.
 - **Context window overflow silently truncates RAG system message** — When history + context + query exceed the model's context window (gemma4:26b default: ~8192 tokens), Ollama silently truncates from the beginning of the prompt, which is the system message carrying the RAG grounding context. The model then answers from parametric memory while still emitting corpus citations — worst-case hallucination. Mitigation: add `MAX_HISTORY_TURNS` setting (Stories 6-4/6-5 context slider is the planned surface).
+
+## Deferred from: code review of 6-3-query-rewriter (2026-05-15)
+
+- **Double-entry risk if caller includes current user turn as last history item** — `history[-6:]` is formatted into `history_text`, then the same query is appended as `"Aktuelle Frage: {query}"`. If the caller mistakenly includes the in-flight query as the last history turn, it appears twice in the prompt. By AC5 contract, `history` contains only prior turns; this is a caller-contract responsibility. [rag_nord/query/rewriter.py:48-53]

@@ -29,6 +29,7 @@ from rag_nord.embeddings import encoder
 from rag_nord.index import chroma
 from rag_nord.query.generator import generate
 from rag_nord.query.retriever import retrieve
+from rag_nord.query.rewriter import rewrite as rewrite_query
 
 log = structlog.get_logger()
 
@@ -162,14 +163,16 @@ async def query_endpoint(body: QueryRequest, request: Request):
 
         async with _query_lock:
             try:
-                result = retrieve(body.query_text)
+                history_dicts = [m.model_dump() for m in body.history]
+                retrieval_query = await rewrite_query(body.query_text, history_dicts)
+                result = retrieve(retrieval_query)
                 n = len(result.chunks)
                 if n == 0:
                     yield json.dumps({"type": "status", "message": "📚 Keine passenden Abschnitte gefunden."})
                 else:
                     plural = "r Abschnitt" if n == 1 else " Abschnitte"
                     yield json.dumps({"type": "status", "message": f"📚 {n} relevante{plural} gefunden — generiere Antwort..."})
-                async for event in generate(body.query_text, result, history=[m.model_dump() for m in body.history]):
+                async for event in generate(body.query_text, result, history=history_dicts):
                     if await request.is_disconnected():
                         log.info("api.client_disconnected")
                         return
