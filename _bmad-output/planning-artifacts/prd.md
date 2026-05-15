@@ -288,7 +288,7 @@ Rag Nord is a single-page web application serving a small, known user group on d
 
 - Incremental reindex (delta sync by `modifiedTime`/`sha256`, not full rebuild)
 - Per-file summary + on-demand deep index for large docs (performance optimisation)
-- Multi-turn session context within a prep session
+- Multi-turn session context with query rewriting and per-session history (FR30, FR40–FR44)
 - Panel/side-by-side UI layout for research workflows
 - Upgrade embedding model to `multilingual-e5-large` if baseline retrieval proves insufficient
 - Model-index mismatch detection at startup (prompt re-index when embedding model changes)
@@ -357,7 +357,12 @@ Rag Nord is a single-page web application serving a small, known user group on d
 - **FR27:** Librarian can copy a response to clipboard
 - **FR28:** Citation display defines behavior when multiple citations are returned (count, ordering, overflow handling)
 - **FR29:** System handles inaccessible or permission-denied Drive citation links gracefully
-- **FR30:** *(Growth)* Librarian can ask follow-up questions within the same session using prior context
+- **FR30:** *(Growth)* Librarian can ask follow-up questions using prior conversation turns as context. The system applies two-stage context handling: (1) a lightweight query-rewriting step reformulates implicit/referential queries (e.g. "Und sein Bruder?") into standalone search queries before retrieval; (2) the last N conversation turns are passed to the LLM so answers are coherent across turns. N is controlled by the librarian via a UI slider (default: 3, range: 0–10). Query rewriting uses the same Ollama model; N=0 disables both rewriting and history, making the query fully stateless.
+- **FR40:** *(Growth)* Librarian can start a new conversation from the UI, clearing the active session without losing previous conversations.
+- **FR41:** *(Growth)* The system persists all conversations in SQLite. Each conversation stores its messages and an auto-generated title derived from the first 1–5 messages (heuristic: first 60 characters of the first user message, extended with keywords from messages 2–5 if available).
+- **FR42:** *(Growth)* Librarian can view a list of past conversations in the UI sidebar, identified by auto-generated title and creation timestamp, and select any to resume.
+- **FR43:** *(Growth)* Resuming a conversation displays its full message history. New queries sent in a resumed conversation follow the same context-window slider rule — only the last N messages are sent to the LLM; the full history is display-only.
+- **FR44:** *(Growth)* Librarian can delete individual conversations from the history list. Deletion is permanent with a confirmation step.
 
 ### System Reliability & Error Handling
 
