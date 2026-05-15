@@ -13,6 +13,7 @@ from __future__ import annotations
 import html as _html
 import json
 from collections.abc import Generator, Iterable
+from pathlib import Path
 
 import httpx
 import streamlit as st
@@ -21,6 +22,26 @@ import streamlit as st
 
 API_BASE_URL = "http://localhost:8000"
 QUERY_ENDPOINT = f"{API_BASE_URL}/api/query"
+HISTORY_FILE = Path("data/chat_history.json")
+
+# ── History persistence helpers ───────────────────────────────────────────────
+
+
+def _load_history() -> list[dict]:
+    """Load chat history from disk. Returns [] on missing, corrupt, or invalid file."""
+    try:
+        result = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
+        return result if isinstance(result, list) else []
+    except (FileNotFoundError, json.JSONDecodeError):
+        return []
+
+
+def _save_history(messages: list[dict]) -> None:
+    """Atomically write chat history to disk."""
+    import os
+    tmp = HISTORY_FILE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(messages, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, HISTORY_FILE)
 
 # ── SSE helpers ───────────────────────────────────────────────────────────────
 
@@ -186,7 +207,7 @@ st.title("📚 Rag Nord Wissenssuche")
 if "messages" not in st.session_state:
     # Each entry: {"role": "user"|"assistant", "content": str, "citations": list}
     # Story 5.2 renders citation cards from entries["citations"]
-    st.session_state.messages = []
+    st.session_state.messages = _load_history()
 if "streaming" not in st.session_state:
     st.session_state.streaming = False
 if "pending_query" not in st.session_state:
@@ -340,6 +361,7 @@ if st.session_state.streaming and st.session_state.pending_query:
                 })
         st.session_state.partial_response = ""
         # Always reset streaming flags — prevents UI hard-lock on any exception
+        _save_history(st.session_state.messages)
         st.session_state.streaming = False
         st.session_state.pending_query = None
         st.rerun()

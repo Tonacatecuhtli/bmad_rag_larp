@@ -1,5 +1,11 @@
 # Deferred Work
 
+## Deferred from: quick-dev chat-history-persistence (2026-05-15)
+
+- **Unbounded history growth** — `_save_history` writes the full message list on every interaction; no cap. Acceptable for a single librarian at current usage; add a rolling window (e.g. last 200 messages) if the file grows unwieldy.
+- **`HISTORY_FILE` is CWD-relative** — same accepted pattern as `DB_PATH`, `CHROMA_DIR`, etc.; defer to deployment hardening story.
+- **Multi-tab race** — two concurrent browser sessions both read/write `chat_history.json`; last writer wins. Single-user local tool; acceptable for now.
+
 ## Deferred from: quick-dev clipboard-fix-and-numbered-citations (2026-05-15)
 
 - **Clipboard `fb()` fallback unguarded against null `document.body`** — in `ui/app.py`'s clipboard script, `fb()` calls `document.body.appendChild()` without guarding for null; a `try/catch` inside `fb()` would prevent a silent failure if the Streamlit iframe body is ever unavailable. Low risk in practice.

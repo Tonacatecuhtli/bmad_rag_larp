@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 
-from ui.app import _citation_card_html, _iter_sse_events, _make_token_generator, _parse_sse_line
+from ui.app import _citation_card_html, _iter_sse_events, _load_history, _make_token_generator, _parse_sse_line, _save_history
 
 
 # ── _parse_sse_line ───────────────────────────────────────────────────────────
@@ -341,6 +341,59 @@ def test_citation_card_html_inverted_page_range_suppressed():
     c = {"filename": "X.pdf", "page_start": 10, "page_end": 3, "web_view_link": "https://x"}
     html = _citation_card_html(c, index=1)
     assert "S." not in html
+
+
+
+# ── _load_history / _save_history ────────────────────────────────────────────
+
+
+def test_load_history_missing_file(tmp_path, monkeypatch):
+    """Missing file → returns empty list, no exception."""
+    import ui.app as app_module
+    monkeypatch.setattr(app_module, "HISTORY_FILE", tmp_path / "chat_history.json")
+    assert app_module._load_history() == []
+
+
+def test_load_history_corrupt_json(tmp_path, monkeypatch):
+    """Corrupt JSON → returns empty list, no exception."""
+    import ui.app as app_module
+    f = tmp_path / "chat_history.json"
+    f.write_text("not valid json{{{", encoding="utf-8")
+    monkeypatch.setattr(app_module, "HISTORY_FILE", f)
+    assert app_module._load_history() == []
+
+
+def test_load_history_non_list_json(tmp_path, monkeypatch):
+    """Valid JSON but not a list (e.g. a dict) → returns empty list."""
+    import ui.app as app_module
+    f = tmp_path / "chat_history.json"
+    f.write_text('{"role": "user"}', encoding="utf-8")
+    monkeypatch.setattr(app_module, "HISTORY_FILE", f)
+    assert app_module._load_history() == []
+
+
+def test_load_history_valid(tmp_path, monkeypatch):
+    """Valid JSON → returns parsed list."""
+    import json
+    import ui.app as app_module
+    messages = [{"role": "user", "content": "Hallo", "citations": []}]
+    f = tmp_path / "chat_history.json"
+    f.write_text(json.dumps(messages), encoding="utf-8")
+    monkeypatch.setattr(app_module, "HISTORY_FILE", f)
+    assert app_module._load_history() == messages
+
+
+def test_save_history_atomic(tmp_path, monkeypatch):
+    """Save writes correct content, tmp file is removed after rename."""
+    import json
+    import ui.app as app_module
+    dest = tmp_path / "chat_history.json"
+    monkeypatch.setattr(app_module, "HISTORY_FILE", dest)
+    messages = [{"role": "assistant", "content": "Straße", "citations": []}]
+    app_module._save_history(messages)
+    assert dest.exists()
+    assert not (tmp_path / "chat_history.json.tmp").exists()
+    assert json.loads(dest.read_text(encoding="utf-8")) == messages
 
 
 # ── _iter_sse_events ──────────────────────────────────────────────────────────
