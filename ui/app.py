@@ -4,7 +4,6 @@ Communicates with the FastAPI query server via HTTP SSE — never imports rag_no
 
 Architecture constraints:
 - HTTP only to api/app.py — no rag_nord.* imports
-- No config.settings import (Tesseract validators fail outside API process)
 - Use httpx for SSE streaming (already in requirements)
 - Story scope: 5.1 = input + streaming tokens; 5.2 = citation cards; 5.3 = stop/copy/errors
 """
@@ -17,6 +16,8 @@ from pathlib import Path
 
 import httpx
 import streamlit as st
+
+from config.settings import settings
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
@@ -197,11 +198,11 @@ def _render_citation_cards(citations: list[dict]) -> None:
 
 
 st.set_page_config(
-    page_title="Rag Nord — LARP Wissenssuche",
+    page_title=settings.UI_PAGE_TITLE,
     page_icon="📚",
     layout="centered",
 )
-st.title("📚 Rag Nord Wissenssuche")
+st.title(f"📚 {settings.UI_PAGE_TITLE}")
 
 # Session state initialisation — keys only created if missing
 if "messages" not in st.session_state:

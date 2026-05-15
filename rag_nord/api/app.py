@@ -43,12 +43,20 @@ async def _startup_validate() -> None:
     exits with a non-zero code and the operator sees an actionable message.
 
     Checks (in order):
+      0. Tesseract — verify configured language pack is installed
       1. Encoder — eager init resolves TOCTOU race in encoder._model singleton
       2. Chroma  — eager init resolves TOCTOU race in chroma._collection singleton
       3. Ollama  — GET /api/tags, verify settings.OLLAMA_MODEL is listed
-
-    Note: Tesseract deu is already validated by Settings() at import time.
     """
+    # 0. Tesseract language pack
+    try:
+        settings.validate_tesseract_language()
+        log.info("startup.tesseract_ok", lang=settings.TESSERACT_LANG)
+    except Exception as exc:
+        log.critical("startup.tesseract_failed", error=str(exc))
+        print(f"STARTUP FAILED: Tesseract check failed: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+
     # 1. Encoder — eager initialisation
     try:
         encoder.encode("ping", mode="query")

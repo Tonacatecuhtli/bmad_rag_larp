@@ -64,6 +64,7 @@ class TestDefaults:
         assert s.CHROMA_DISTANCE_FN == "cosine"
         assert s.CHROMA_COLLECTION_NAME == "rag_nord"
         assert s.TESSERACT_LANG == "deu"
+        assert s.UI_PAGE_TITLE == "Rag Nord — LARP Wissenssuche"
 
     def test_required_vars_set_correctly(self, monkeypatch):
         s = _reload_settings(monkeypatch)
@@ -95,9 +96,10 @@ class TestEnvOverrides:
 
 class TestTesseractValidator:
     def test_invalid_tesseract_lang_raises(self, monkeypatch):
-        """Setting a non-existent Tesseract language should raise ValidationError."""
-        with pytest.raises((ValidationError, SystemExit, ValueError)):
-            _reload_settings(monkeypatch, {"TESSERACT_LANG": "zzz_nonexistent_lang"})
+        """Setting a non-existent Tesseract language should raise ValueError."""
+        s = _reload_settings(monkeypatch, {"TESSERACT_LANG": "zzz_nonexistent_lang"})
+        with pytest.raises(ValueError):
+            s.validate_tesseract_language()
 
     def test_deu_is_available(self, monkeypatch):
         """Default 'deu' language must be installed — requires: brew install tesseract-lang."""

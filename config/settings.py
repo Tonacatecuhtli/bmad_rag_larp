@@ -9,7 +9,7 @@ import logging
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     # ── OCR ──────────────────────────────────────────────────────────────────
     TESSERACT_LANG: str = "deu"
 
+    # ── Web UI ───────────────────────────────────────────────────────────────
+    UI_PAGE_TITLE: str = "Rag Nord — LARP Wissenssuche"
+
     # ── Logging ──────────────────────────────────────────────────────────────
     LOG_LEVEL: str = "INFO"
 
@@ -62,9 +65,11 @@ class Settings(BaseSettings):
             )
         return v
 
-    @model_validator(mode="after")
-    def validate_tesseract_language(self) -> "Settings":
+    def validate_tesseract_language(self) -> None:
         """Verify the configured Tesseract language pack is installed.
+
+        Called explicitly at API/ingestion startup — not at import time — so that
+        processes that don't use OCR (e.g. the web UI) can import settings safely.
 
         Tesseract silently falls back to English if the language pack is missing,
         producing garbage OCR output with no error. Fail fast at startup instead.
@@ -90,7 +95,6 @@ class Settings(BaseSettings):
                     f"Run: brew install tesseract tesseract-lang\n"
                     f"Available languages: {available}"
                 )
-        return self
 
 
 settings = Settings()
