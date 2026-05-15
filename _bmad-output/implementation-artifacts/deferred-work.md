@@ -1,5 +1,10 @@
 # Deferred Work
 
+## Deferred from: quick-dev stop-button-503-recovery (2026-05-15)
+
+- **"Kopieren" clipboard copy doesn't work** — `navigator.clipboard.writeText()` via `st.components.v1.html` doesn't bridge to the system clipboard in all browsers/environments. Fix the copy button to reliably write to the system clipboard (`ui/app.py`).
+- **Numbered source list** — Prepend `[1]`, `[2]`, etc. to citation cards so in-text reference numbers are easy to match without manually counting (`ui/app.py:_render_citation_cards`, `_citation_card_html`).
+
 ## Deferred from: code review of 1-2-configuration-module-and-environment-validation (2026-05-08)
 
 - `DRIVE_CREDENTIALS_FILE` existence not validated at startup [`config/settings.py:22`] — Drive auth validation is story 2-1's concern.

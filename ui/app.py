@@ -269,8 +269,6 @@ if st.session_state.streaming and st.session_state.pending_query:
             "status_messages": state["status_messages"],
         })
     except httpx.ConnectError:
-        if st.session_state.messages and st.session_state.messages[-1]["role"] == "user":
-            st.session_state.messages.pop()
         if state.get("status_placeholder") is not None:
             state["status_placeholder"].empty()
         st.session_state.messages.append({
@@ -281,8 +279,6 @@ if st.session_state.streaming and st.session_state.pending_query:
             "status_messages": state.get("status_messages", []),
         })
     except httpx.ReadTimeout:
-        if st.session_state.messages and st.session_state.messages[-1]["role"] == "user":
-            st.session_state.messages.pop()
         if state.get("status_placeholder") is not None:
             state["status_placeholder"].empty()
         st.session_state.messages.append({
@@ -293,8 +289,6 @@ if st.session_state.streaming and st.session_state.pending_query:
             "status_messages": state.get("status_messages", []),
         })
     except httpx.HTTPStatusError as exc:
-        if st.session_state.messages and st.session_state.messages[-1]["role"] == "user":
-            st.session_state.messages.pop()
         if state.get("status_placeholder") is not None:
             state["status_placeholder"].empty()
         st.session_state.messages.append({
@@ -305,8 +299,6 @@ if st.session_state.streaming and st.session_state.pending_query:
             "status_messages": state.get("status_messages", []),
         })
     except Exception:
-        if st.session_state.messages and st.session_state.messages[-1]["role"] == "user":
-            st.session_state.messages.pop()
         if state.get("status_placeholder") is not None:
             state["status_placeholder"].empty()
         st.session_state.messages.append({
