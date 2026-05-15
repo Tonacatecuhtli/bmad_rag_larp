@@ -82,6 +82,42 @@ Which ingest steps must be re-run when a config variable changes:
 
 > **Note:** All config is validated at process startup via Pydantic. Missing required variables raise an actionable error before any pipeline logic runs.
 
+## Adapting to a Different Corpus
+
+This system is designed to be reused for any document corpus. The two things you'll want to change are the **corpus source** and the **chatbot personality**.
+
+### Changing the corpus
+
+1. Create a new Google Drive folder and upload your documents
+2. Update `.env`:
+   - `DRIVE_FOLDER_ID` — the new folder's ID from the Drive URL
+   - `TESSERACT_LANG` — OCR language code(s), e.g. `eng`, `eng+deu` (see `tesseract --list-langs`)
+3. Re-run the full pipeline: `make ingest`
+
+### Changing the chatbot personality
+
+The bot's voice, language, and fallback phrasing live in a single Jinja2 template:
+
+```
+config/prompts/default.jinja2   ← current: German LARP librarian
+config/prompts/shadowrun.jinja2 ← ready to use: English Shadowrun archivist
+```
+
+The template receives two variables:
+- `{{ context }}` — the retrieved text chunks, injected automatically
+- `{{ query }}` — the user's question
+
+To switch personality, set `PROMPT_TEMPLATE_PATH` in `.env`:
+
+```bash
+# Switch to the Shadowrun archivist persona
+PROMPT_TEMPLATE_PATH=config/prompts/shadowrun.jinja2
+```
+
+No re-indexing needed — just restart the server (`make serve`).
+
+To create your own persona, copy an existing template and edit the system instruction at the top. The `{{ context }}` and `{{ query }}` placeholders must remain.
+
 ## Development
 
 ```bash
