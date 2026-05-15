@@ -121,3 +121,7 @@
 
 - `migrate_chat_history_json()` called on every Streamlit rerun — safe for now but a backup restore of `chat_history.json` would silently re-run migration and insert a duplicate conversation. Consider guarding with a session_state one-time flag.
 - Markdown rendering of user-supplied conversation title in `st.button` label — crafted first message could spoof adjacent controls. No real attack surface in single-user local deployment; revisit if multi-user mode is ever added.
+
+## Deferred from: code review of 6-5-context-slider-and-history-wiring (2026-05-15)
+
+- No content-length cap on history payload — context_n=10 with long responses could produce a large POST body causing write-timeout or server 413. Acceptable for single-user LARP deployment; revisit if response lengths grow.

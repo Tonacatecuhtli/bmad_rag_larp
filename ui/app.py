@@ -75,6 +75,24 @@ def _delete_conversation(conv_id: str, active_id: str) -> str:
         return store.create_conversation()
     return active_id
 
+
+def _build_history(messages: list[dict], n: int) -> list[dict]:
+    """Return the last n messages as API history dicts (role + content only).
+
+    If n <= 0 or messages is empty, returns [].
+    If len(messages) < n, returns all messages (no padding).
+    Strips UI-only keys (citations, error, status_messages).
+    Skips error turns (content="") and messages with invalid roles.
+    """
+    if n <= 0:
+        return []
+    tail = messages[-n:]
+    return [
+        {"role": m["role"], "content": m["content"]}
+        for m in tail
+        if m["role"] in ("user", "assistant") and not m.get("error")
+    ]
+
 # ── SSE helpers ───────────────────────────────────────────────────────────────
 
 
@@ -100,14 +118,14 @@ def _parse_sse_line(line: str) -> dict | None:
     return result
 
 
-def _iter_sse_events(query_text: str) -> Generator[dict, None, None]:
+def _iter_sse_events(query_text: str, history: list[dict] | None = None) -> Generator[dict, None, None]:
     """Stream SSE events from /api/query. Yields parsed event dicts.
 
     Raises httpx.HTTPError on connection failure or non-2xx response.
     Story 5.3 wraps this in try/except for user-visible error handling.
     """
     with httpx.Client(timeout=httpx.Timeout(connect=5, read=90, write=5, pool=5)) as client:
-        with client.stream("POST", QUERY_ENDPOINT, json={"query": query_text}) as response:
+        with client.stream("POST", QUERY_ENDPOINT, json={"query": query_text, "history": history or []}) as response:
             response.raise_for_status()
             for line in response.iter_lines():
                 event = _parse_sse_line(line)
@@ -255,6 +273,8 @@ if "pending_query" not in st.session_state:
     st.session_state.pending_query = None
 if "partial_response" not in st.session_state:
     st.session_state.partial_response = ""
+if "context_window_n" not in st.session_state:
+    st.session_state.context_window_n = settings.UI_CONTEXT_WINDOW_DEFAULT
 
 # ── Sidebar: conversation management ─────────────────────────────────────────
 
@@ -265,6 +285,7 @@ with st.sidebar:
         new_id = store.create_conversation()
         st.session_state.active_conversation_id = new_id
         st.session_state.messages = []
+        st.session_state.pop("context_window_n", None)
         st.rerun()
 
     conversations = store.list_conversations()
@@ -281,6 +302,7 @@ with st.sidebar:
                 st.session_state.active_conversation_id = conv_id
                 rows = store.get_conversation_messages(conv_id)
                 st.session_state.messages = _to_ui_messages(rows)
+                st.session_state.pop("context_window_n", None)
                 st.rerun()
         with col2:
             if st.button("🗑️", key=f"del_{conv_id}"):
@@ -297,12 +319,22 @@ with st.sidebar:
                         # Active convo was deleted — switch to the freshly created one
                         st.session_state.active_conversation_id = new_active
                         st.session_state.messages = []
+                        st.session_state.pop("context_window_n", None)
                     del st.session_state[f"confirm_delete_{conv_id}"]
                     st.rerun()
             with col_cancel:
                 if st.button("Abbrechen", key=f"cancel_{conv_id}"):
                     del st.session_state[f"confirm_delete_{conv_id}"]
                     st.rerun()
+
+    st.divider()
+    n = st.session_state.context_window_n
+    context_n = st.slider(
+        f"Kontext: {n} vorherige Nachrichten",
+        min_value=0,
+        max_value=10,
+        key="context_window_n",
+    )
 
 # ── Chat history ──────────────────────────────────────────────────────────────
 
@@ -366,6 +398,7 @@ if st.session_state.streaming and st.session_state.pending_query:
 
     state: dict = {"citations": [], "error": None, "status_placeholder": None, "status_messages": []}
     is_first_message = len(store.get_conversation_messages(st.session_state.active_conversation_id)) == 0
+    history = _build_history(st.session_state.messages, context_n)
     try:
         # Append and render user message inside try so duplicates can't accumulate
         # across crash-reruns (finally always clears the pending state).
@@ -374,7 +407,7 @@ if st.session_state.streaming and st.session_state.pending_query:
             st.write(q)
 
         # Stream assistant response
-        events = _iter_sse_events(q)
+        events = _iter_sse_events(q, history)
         with st.chat_message("assistant"):
             status_ph = st.empty()
             state["status_placeholder"] = status_ph

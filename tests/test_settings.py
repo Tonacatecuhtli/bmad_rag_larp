@@ -65,6 +65,7 @@ class TestDefaults:
         assert s.CHROMA_COLLECTION_NAME == "rag_nord"
         assert s.TESSERACT_LANG == "deu"
         assert s.UI_PAGE_TITLE == "Rag Nord — LARP Wissenssuche"
+        assert s.UI_CONTEXT_WINDOW_DEFAULT == 3
 
     def test_required_vars_set_correctly(self, monkeypatch):
         s = _reload_settings(monkeypatch)
@@ -92,6 +93,18 @@ class TestEnvOverrides:
     def test_collection_name_override(self, monkeypatch):
         s = _reload_settings(monkeypatch, {"CHROMA_COLLECTION_NAME": "my_corpus"})
         assert s.CHROMA_COLLECTION_NAME == "my_corpus"
+
+    def test_context_window_default_override(self, monkeypatch):
+        s = _reload_settings(monkeypatch, {"UI_CONTEXT_WINDOW_DEFAULT": "0"})
+        assert s.UI_CONTEXT_WINDOW_DEFAULT == 0
+
+    def test_context_window_default_too_large_raises(self, monkeypatch):
+        with pytest.raises(ValidationError):
+            _reload_settings(monkeypatch, {"UI_CONTEXT_WINDOW_DEFAULT": "11"})
+
+    def test_context_window_default_negative_raises(self, monkeypatch):
+        with pytest.raises(ValidationError):
+            _reload_settings(monkeypatch, {"UI_CONTEXT_WINDOW_DEFAULT": "-1"})
 
 
 class TestTesseractValidator:
