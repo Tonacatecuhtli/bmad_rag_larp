@@ -1,48 +1,79 @@
 """Streamlit librarian chat UI — Rag Nord LARP Wissenssuche.
 
-Communicates with the FastAPI query server via HTTP SSE — never imports rag_nord.* directly.
+Communicates with the FastAPI query server via HTTP SSE — never imports rag_nord.api.* directly.
+Exception: rag_nord.metadata.store is imported for conversation persistence (shared data layer).
 
 Architecture constraints:
-- HTTP only to api/app.py — no rag_nord.* imports
+- HTTP only to api/app.py — no rag_nord.api.* imports
 - Use httpx for SSE streaming (already in requirements)
-- Story scope: 5.1 = input + streaming tokens; 5.2 = citation cards; 5.3 = stop/copy/errors
+- Story scope: 5.x = input + streaming + citations + stop/copy; 6.4 = conversation management
 """
 from __future__ import annotations
 
 import html as _html
 import json
 from collections.abc import Generator, Iterable
-from pathlib import Path
 
 import httpx
 import streamlit as st
 
 from config.settings import settings
+from rag_nord.metadata import store
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
 API_BASE_URL = "http://localhost:8000"
 QUERY_ENDPOINT = f"{API_BASE_URL}/api/query"
-HISTORY_FILE = Path("data/chat_history.json")
 
-# ── History persistence helpers ───────────────────────────────────────────────
-
-
-def _load_history() -> list[dict]:
-    """Load chat history from disk. Returns [] on missing, corrupt, or invalid file."""
-    try:
-        result = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
-        return result if isinstance(result, list) else []
-    except (FileNotFoundError, json.JSONDecodeError):
-        return []
+# ── Store / conversation helpers ──────────────────────────────────────────────
 
 
-def _save_history(messages: list[dict]) -> None:
-    """Atomically write chat history to disk."""
-    import os
-    tmp = HISTORY_FILE.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(messages, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, HISTORY_FILE)
+def _to_ui_messages(rows: list[dict]) -> list[dict]:
+    """Convert store message rows to UI message dicts."""
+    return [
+        {
+            "role": row["role"],
+            "content": row["content"],
+            "citations": row.get("citations") or [],
+            "error": None,
+            "status_messages": [],
+        }
+        for row in rows
+    ]
+
+
+def _get_or_create_initial_conversation() -> str:
+    """Return the most-recently-updated conversation id, creating one if none exist."""
+    convs = store.list_conversations()
+    if convs:
+        return convs[0]["id"]
+    return store.create_conversation()
+
+
+def _persist_exchange(
+    conv_id: str,
+    query: str,
+    response_text: str,
+    citations: list,
+    is_first_message: bool,
+) -> None:
+    """Persist a user+assistant exchange to SQLite and optionally set the title."""
+    store.append_message(conv_id, "user", query, citations=[])
+    if is_first_message:
+        store.update_conversation_title(conv_id, query.strip()[:60])
+    store.append_message(conv_id, "assistant", response_text, citations=citations)
+
+
+def _delete_conversation(conv_id: str, active_id: str) -> str:
+    """Delete a conversation; return the new active conversation id.
+
+    If the deleted conversation was active, a new empty conversation is created.
+    Otherwise the existing active_id is returned unchanged.
+    """
+    store.delete_conversation(conv_id)
+    if conv_id == active_id:
+        return store.create_conversation()
+    return active_id
 
 # ── SSE helpers ───────────────────────────────────────────────────────────────
 
@@ -204,17 +235,74 @@ st.set_page_config(
 )
 st.title(f"📚 {settings.UI_PAGE_TITLE}")
 
-# Session state initialisation — keys only created if missing
+# ── App startup: DB init + legacy migration ───────────────────────────────────
+
+store.init_db()
+store.migrate_chat_history_json()
+
+# ── Session state initialisation — keys only created if missing ───────────────
+
+if "active_conversation_id" not in st.session_state:
+    st.session_state.active_conversation_id = _get_or_create_initial_conversation()
+
 if "messages" not in st.session_state:
-    # Each entry: {"role": "user"|"assistant", "content": str, "citations": list}
-    # Story 5.2 renders citation cards from entries["citations"]
-    st.session_state.messages = _load_history()
+    rows = store.get_conversation_messages(st.session_state.active_conversation_id)
+    st.session_state.messages = _to_ui_messages(rows)
+
 if "streaming" not in st.session_state:
     st.session_state.streaming = False
 if "pending_query" not in st.session_state:
     st.session_state.pending_query = None
 if "partial_response" not in st.session_state:
     st.session_state.partial_response = ""
+
+# ── Sidebar: conversation management ─────────────────────────────────────────
+
+with st.sidebar:
+    st.header("Unterhaltungen")
+
+    if st.button("➕ Neue Unterhaltung", use_container_width=True):
+        new_id = store.create_conversation()
+        st.session_state.active_conversation_id = new_id
+        st.session_state.messages = []
+        st.rerun()
+
+    conversations = store.list_conversations()
+    for conv in conversations:
+        conv_id = conv["id"]
+        is_active = conv_id == st.session_state.active_conversation_id
+        label = conv["title"] or "Neue Unterhaltung"
+        date_str = conv["updated_at"][:10]
+
+        col1, col2 = st.columns([8, 1])
+        with col1:
+            display = f"**{label}**\n\n{date_str}" if is_active else f"{label}\n\n{date_str}"
+            if st.button(display, key=f"conv_{conv_id}", use_container_width=True):
+                st.session_state.active_conversation_id = conv_id
+                rows = store.get_conversation_messages(conv_id)
+                st.session_state.messages = _to_ui_messages(rows)
+                st.rerun()
+        with col2:
+            if st.button("🗑️", key=f"del_{conv_id}"):
+                st.session_state[f"confirm_delete_{conv_id}"] = True
+                st.rerun()
+
+        if st.session_state.get(f"confirm_delete_{conv_id}"):
+            st.warning("Unterhaltung löschen?")
+            col_confirm, col_cancel = st.columns(2)
+            with col_confirm:
+                if st.button("Ja, löschen", key=f"confirm_{conv_id}"):
+                    new_active = _delete_conversation(conv_id, st.session_state.active_conversation_id)
+                    if new_active != st.session_state.active_conversation_id:
+                        # Active convo was deleted — switch to the freshly created one
+                        st.session_state.active_conversation_id = new_active
+                        st.session_state.messages = []
+                    del st.session_state[f"confirm_delete_{conv_id}"]
+                    st.rerun()
+            with col_cancel:
+                if st.button("Abbrechen", key=f"cancel_{conv_id}"):
+                    del st.session_state[f"confirm_delete_{conv_id}"]
+                    st.rerun()
 
 # ── Chat history ──────────────────────────────────────────────────────────────
 
@@ -277,6 +365,7 @@ if st.session_state.streaming and st.session_state.pending_query:
         st.rerun()
 
     state: dict = {"citations": [], "error": None, "status_placeholder": None, "status_messages": []}
+    is_first_message = len(store.get_conversation_messages(st.session_state.active_conversation_id)) == 0
     try:
         # Append and render user message inside try so duplicates can't accumulate
         # across crash-reruns (finally always clears the pending state).
@@ -296,14 +385,22 @@ if st.session_state.streaming and st.session_state.pending_query:
             if state["error"]:
                 st.error(state["error"])
 
-        # Persist completed response + citations + error
-        st.session_state.messages.append({
+        # Persist exchange to SQLite and keep session_state in sync
+        assistant_msg: dict = {
             "role": "assistant",
             "content": response_text or "",
             "citations": state["citations"],
             "error": state["error"],
             "status_messages": state["status_messages"],
-        })
+        }
+        st.session_state.messages.append(assistant_msg)
+        _persist_exchange(
+            st.session_state.active_conversation_id,
+            q,
+            response_text or "",
+            state["citations"],
+            is_first_message,
+        )
     except httpx.ConnectError:
         if state.get("status_placeholder") is not None:
             state["status_placeholder"].empty()
@@ -314,6 +411,7 @@ if st.session_state.streaming and st.session_state.pending_query:
             "error": "Server nicht erreichbar — bitte prüfen ob `make serve` läuft.",
             "status_messages": state.get("status_messages", []),
         })
+        _persist_exchange(st.session_state.active_conversation_id, q, "", [], is_first_message)
     except httpx.ReadTimeout:
         if state.get("status_placeholder") is not None:
             state["status_placeholder"].empty()
@@ -324,6 +422,7 @@ if st.session_state.streaming and st.session_state.pending_query:
             "error": "Antwort-Timeout — das LLM hat zu lange gebraucht. Bitte nochmals versuchen.",
             "status_messages": state.get("status_messages", []),
         })
+        _persist_exchange(st.session_state.active_conversation_id, q, "", [], is_first_message)
     except httpx.HTTPStatusError as exc:
         if state.get("status_placeholder") is not None:
             state["status_placeholder"].empty()
@@ -334,6 +433,7 @@ if st.session_state.streaming and st.session_state.pending_query:
             "error": f"Server-Fehler {exc.response.status_code} — bitte Logs prüfen.",
             "status_messages": state.get("status_messages", []),
         })
+        _persist_exchange(st.session_state.active_conversation_id, q, "", [], is_first_message)
     except Exception:
         if state.get("status_placeholder") is not None:
             state["status_placeholder"].empty()
@@ -344,6 +444,7 @@ if st.session_state.streaming and st.session_state.pending_query:
             "error": "Unerwarteter Fehler — bitte Logs prüfen.",
             "status_messages": state.get("status_messages", []),
         })
+        _persist_exchange(st.session_state.active_conversation_id, q, "", [], is_first_message)
     finally:
         # Clear status placeholder for StopException path (BaseException — not caught by except clauses)
         if state.get("status_placeholder") is not None:
@@ -360,9 +461,15 @@ if st.session_state.streaming and st.session_state.pending_query:
                     "error": None,
                     "status_messages": state.get("status_messages", []),
                 })
+                _persist_exchange(
+                    st.session_state.active_conversation_id,
+                    q,
+                    partial,
+                    state["citations"],
+                    is_first_message,
+                )
         st.session_state.partial_response = ""
         # Always reset streaming flags — prevents UI hard-lock on any exception
-        _save_history(st.session_state.messages)
         st.session_state.streaming = False
         st.session_state.pending_query = None
         st.rerun()

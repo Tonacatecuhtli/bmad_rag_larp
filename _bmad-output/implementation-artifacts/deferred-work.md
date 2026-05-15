@@ -116,3 +116,8 @@
 ## Deferred from: code review of 6-3-query-rewriter (2026-05-15)
 
 - **Double-entry risk if caller includes current user turn as last history item** — `history[-6:]` is formatted into `history_text`, then the same query is appended as `"Aktuelle Frage: {query}"`. If the caller mistakenly includes the in-flight query as the last history turn, it appears twice in the prompt. By AC5 contract, `history` contains only prior turns; this is a caller-contract responsibility. [rag_nord/query/rewriter.py:48-53]
+
+## Deferred from: code review of 6-4-ui-conversation-management (2026-05-15)
+
+- `migrate_chat_history_json()` called on every Streamlit rerun — safe for now but a backup restore of `chat_history.json` would silently re-run migration and insert a duplicate conversation. Consider guarding with a session_state one-time flag.
+- Markdown rendering of user-supplied conversation title in `st.button` label — crafted first message could spoof adjacent controls. No real attack surface in single-user local deployment; revisit if multi-user mode is ever added.

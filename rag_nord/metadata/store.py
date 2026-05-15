@@ -385,7 +385,17 @@ def migrate_chat_history_json() -> None:
     if not chat_path.exists():
         return
 
-    entries = json.loads(chat_path.read_text(encoding="utf-8"))
+    try:
+        entries = json.loads(chat_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        log.warning(
+            "store.migration_skipped",
+            reason="chat_history.json contains invalid JSON",
+            error=str(exc),
+        )
+        chat_path.rename(chat_path.with_suffix(".json.broken"))
+        return
+
     if not isinstance(entries, list):
         log.warning(
             "store.migration_skipped",
@@ -411,7 +421,7 @@ def migrate_chat_history_json() -> None:
                 """INSERT INTO conversation_messages
                    (id, conversation_id, role, content, citations, created_at)
                    VALUES (?, ?, ?, ?, ?, ?)""",
-                (msg_id, conv_id, entry["role"], entry["content"], citations_json, msg_time),
+                (msg_id, conv_id, entry.get("role", "user"), entry.get("content", ""), citations_json, msg_time),
             )
 
     chat_path.rename(chat_path.with_suffix(".json.migrated"))
