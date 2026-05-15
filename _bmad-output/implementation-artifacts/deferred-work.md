@@ -1,9 +1,14 @@
 # Deferred Work
 
+## Deferred from: quick-dev clipboard-fix-and-numbered-citations (2026-05-15)
+
+- **Clipboard `fb()` fallback unguarded against null `document.body`** — in `ui/app.py`'s clipboard script, `fb()` calls `document.body.appendChild()` without guarding for null; a `try/catch` inside `fb()` would prevent a silent failure if the Streamlit iframe body is ever unavailable. Low risk in practice.
+- **Clipboard script has no unit test** — the `json.dumps + replace` XSS mitigation and the `fb()` fallback path are untested. Not feasible to test via `test_ui.py` without a browser harness, but worth noting for a future E2E pass.
+
 ## Deferred from: quick-dev stop-button-503-recovery (2026-05-15)
 
-- **"Kopieren" clipboard copy doesn't work** — `navigator.clipboard.writeText()` via `st.components.v1.html` doesn't bridge to the system clipboard in all browsers/environments. Fix the copy button to reliably write to the system clipboard (`ui/app.py`).
-- **Numbered source list** — Prepend `[1]`, `[2]`, etc. to citation cards so in-text reference numbers are easy to match without manually counting (`ui/app.py:_render_citation_cards`, `_citation_card_html`).
+~~- **"Kopieren" clipboard copy doesn't work**~~ ✅ Fixed in quick-dev clipboard-fix-and-numbered-citations (2026-05-15)
+~~- **Numbered source list**~~ ✅ Fixed in quick-dev clipboard-fix-and-numbered-citations (2026-05-15)
 
 ## Deferred from: code review of 1-2-configuration-module-and-environment-validation (2026-05-08)
 

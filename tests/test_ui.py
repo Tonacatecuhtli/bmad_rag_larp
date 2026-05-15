@@ -248,7 +248,7 @@ def test_citation_card_html_all_fields():
         "snippet": "Die Magie...",
         "web_view_link": "https://drive.google.com/file/d/abc/view",
     }
-    html = _citation_card_html(c)
+    html = _citation_card_html(c, index=1)
     assert "Codex III.pdf" in html
     assert 'href="https://drive.google.com/file/d/abc/view"' in html
     assert 'target="_blank"' in html
@@ -259,7 +259,7 @@ def test_citation_card_html_all_fields():
 def test_citation_card_html_page_start_equals_end():
     """page_start == page_end → 'S. N' (not 'S. N–N')."""
     c = {"filename": "A.pdf", "page_start": 7, "page_end": 7, "web_view_link": "https://x"}
-    html = _citation_card_html(c)
+    html = _citation_card_html(c, index=1)
     assert "7" in html
     # Should not show a range like "7–7"
     assert "7–7" not in html
@@ -268,7 +268,7 @@ def test_citation_card_html_page_start_equals_end():
 def test_citation_card_html_page_range():
     """page_start != page_end → 'S. N–M' range."""
     c = {"filename": "B.pdf", "page_start": 3, "page_end": 5, "web_view_link": "https://x"}
-    html = _citation_card_html(c)
+    html = _citation_card_html(c, index=1)
     assert "3" in html
     assert "5" in html
 
@@ -276,7 +276,7 @@ def test_citation_card_html_page_range():
 def test_citation_card_html_no_web_view_link():
     """Missing web_view_link → plain text filename, no <a> tag."""
     c = {"filename": "Kein Link.pdf", "page_start": 1, "page_end": 1}
-    html = _citation_card_html(c)
+    html = _citation_card_html(c, index=1)
     assert "Kein Link.pdf" in html
     assert "<a" not in html
 
@@ -284,7 +284,7 @@ def test_citation_card_html_no_web_view_link():
 def test_citation_card_html_empty_web_view_link():
     """Empty string web_view_link → plain text filename, no <a> tag."""
     c = {"filename": "Leer.pdf", "page_start": 1, "page_end": 2, "web_view_link": ""}
-    html = _citation_card_html(c)
+    html = _citation_card_html(c, index=1)
     assert "Leer.pdf" in html
     assert "<a" not in html
 
@@ -292,7 +292,7 @@ def test_citation_card_html_empty_web_view_link():
 def test_citation_card_html_missing_page_numbers():
     """page_start/page_end absent → no page label in output."""
     c = {"filename": "NoPg.pdf", "web_view_link": "https://x"}
-    html = _citation_card_html(c)
+    html = _citation_card_html(c, index=1)
     assert "NoPg.pdf" in html
     # No 'S.' prefix if pages unknown
     assert "S." not in html
@@ -301,13 +301,13 @@ def test_citation_card_html_missing_page_numbers():
 def test_citation_card_html_missing_filename():
     """filename absent → fallback 'Unbekannte Datei'."""
     c = {"page_start": 1, "page_end": 2, "web_view_link": "https://x"}
-    html = _citation_card_html(c)
+    html = _citation_card_html(c, index=1)
     assert "Unbekannte Datei" in html
 
 
 def test_citation_card_html_empty_dict():
     """Empty dict → returns a non-empty string without raising."""
-    html = _citation_card_html({})
+    html = _citation_card_html({}, index=1)
     assert isinstance(html, str)
     assert len(html) > 0
 
@@ -315,7 +315,7 @@ def test_citation_card_html_empty_dict():
 def test_citation_card_html_filename_html_escaped():
     """filename with HTML special chars is escaped — no raw HTML injected."""
     c = {"filename": "<script>alert(1)</script>.pdf", "web_view_link": "https://x"}
-    html = _citation_card_html(c)
+    html = _citation_card_html(c, index=1)
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
 
@@ -323,7 +323,7 @@ def test_citation_card_html_filename_html_escaped():
 def test_citation_card_html_filename_ampersand_escaped():
     """filename with '&' is HTML-escaped to '&amp;'."""
     c = {"filename": "Budget & Planung.pdf", "web_view_link": "https://x"}
-    html = _citation_card_html(c)
+    html = _citation_card_html(c, index=1)
     assert "Budget &amp; Planung.pdf" in html
     assert "Budget & Planung" not in html
 
@@ -331,7 +331,7 @@ def test_citation_card_html_filename_ampersand_escaped():
 def test_citation_card_html_url_quote_escaped():
     """url with double-quote is attribute-escaped — no attribute boundary break."""
     c = {"filename": "X.pdf", "web_view_link": 'https://drive.google.com/?q="evil"'}
-    html = _citation_card_html(c)
+    html = _citation_card_html(c, index=1)
     assert '"evil"' not in html
     assert "&quot;" in html
 
@@ -339,7 +339,7 @@ def test_citation_card_html_url_quote_escaped():
 def test_citation_card_html_inverted_page_range_suppressed():
     """page_start > page_end → page label suppressed (no nonsensical range rendered)."""
     c = {"filename": "X.pdf", "page_start": 10, "page_end": 3, "web_view_link": "https://x"}
-    html = _citation_card_html(c)
+    html = _citation_card_html(c, index=1)
     assert "S." not in html
 
 

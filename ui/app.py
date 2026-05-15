@@ -115,7 +115,7 @@ def _partial_tracking_gen(gen: Iterable[str]) -> Generator[str, None, None]:
         yield token
 
 
-def _citation_card_html(c: dict) -> str:
+def _citation_card_html(c: dict, index: int) -> str:
     """Return the markdown/HTML string for a single citation card.
 
     Pure function — no Streamlit calls. Handles all missing/None fields gracefully.
@@ -142,7 +142,7 @@ def _citation_card_html(c: dict) -> str:
     else:
         name_part = filename
 
-    parts = ["📄", name_part]
+    parts = [f"[{index}]", "📄", name_part]
     if page_label:
         parts.append(f"({page_label})")
     return " ".join(parts)
@@ -157,8 +157,8 @@ def _render_citation_cards(citations: list[dict]) -> None:
     if not citations:
         return
 
-    def _render_one(c: dict) -> None:
-        st.markdown(_citation_card_html(c), unsafe_allow_html=True)
+    def _render_one(c: dict, index: int) -> None:
+        st.markdown(_citation_card_html(c, index), unsafe_allow_html=True)
         snippet = c.get("snippet")
         if snippet:
             st.caption(f'"{snippet}"')
@@ -166,13 +166,13 @@ def _render_citation_cards(citations: list[dict]) -> None:
     visible = citations[:5]
     overflow = citations[5:]
 
-    for c in visible:
-        _render_one(c)
+    for idx, c in enumerate(visible, start=1):
+        _render_one(c, idx)
 
     if overflow:
         with st.expander(f"Weitere {len(overflow)} Quellen anzeigen"):
-            for c in overflow:
-                _render_one(c)
+            for idx, c in enumerate(overflow, start=len(visible) + 1):
+                _render_one(c, idx)
 
 
 st.set_page_config(
@@ -209,7 +209,21 @@ for i, msg in enumerate(st.session_state.messages):
                 if st.button("📋 Kopieren", key=f"copy_{i}"):
                     safe_content = json.dumps(msg["content"]).replace("</", "<\\/")
                     st.components.v1.html(
-                        f"<script>navigator.clipboard.writeText({safe_content})</script>",
+                        f"""<script>(function(){{
+    var text={safe_content};
+    function fb(t){{
+        var a=document.createElement('textarea');
+        a.value=t;a.style.cssText='position:fixed;top:0;left:0;opacity:0;';
+        document.body.appendChild(a);a.focus();a.select();
+        try{{document.execCommand('copy');}}catch(e){{}}
+        document.body.removeChild(a);
+    }}
+    try{{
+        var cb=(window.parent||window).navigator.clipboard;
+        if(cb&&cb.writeText){{cb.writeText(text).catch(function(){{fb(text);}});}}
+        else{{fb(text);}}
+    }}catch(e){{fb(text);}}
+}})();</script>""",
                         height=0,
                     )
                     st.toast("✅ Antwort kopiert!")
