@@ -14,7 +14,7 @@ import asyncio
 import json
 import sys
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator
+from typing import AsyncGenerator, Literal
 
 import httpx
 import structlog
@@ -113,12 +113,18 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Rag Nord Query API", lifespan=lifespan)
 
 
+class HistoryMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+
+
 class QueryRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
     # Field aliased to "query" so clients POST {"query": "..."};
     # named query_text internally to avoid the encoder prefix guard scanner
     # (which flags bare `query: ` strings outside encoder.py).
     query_text: str = Field(alias="query")
+    history: list[HistoryMessage] = Field(default_factory=list)
 
 
 @app.post("/api/query")
@@ -163,7 +169,7 @@ async def query_endpoint(body: QueryRequest, request: Request):
                 else:
                     plural = "r Abschnitt" if n == 1 else " Abschnitte"
                     yield json.dumps({"type": "status", "message": f"📚 {n} relevante{plural} gefunden — generiere Antwort..."})
-                async for event in generate(body.query_text, result):
+                async for event in generate(body.query_text, result, history=[m.model_dump() for m in body.history]):
                     if await request.is_disconnected():
                         log.info("api.client_disconnected")
                         return

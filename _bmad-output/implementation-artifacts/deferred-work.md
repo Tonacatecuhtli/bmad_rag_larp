@@ -107,3 +107,8 @@
 
 - **Non-deterministic message ordering for same-microsecond timestamps** — `ORDER BY created_at ASC` has no tiebreaker column; two rapid `append_message` calls sharing the same timestamp produce undefined ordering. Requires schema change (e.g. adding a `sequence INTEGER` column or using `ROWID` in `ORDER BY`). [rag_nord/metadata/store.py:get_conversation_messages]
 - **`update_conversation_title` has no not-found log warning** — inconsistent with `suppress_file`, which logs a warning when `rowcount == 0`. Low priority quality improvement for consistency. [rag_nord/metadata/store.py:update_conversation_title]
+
+## Deferred from: code review of 6-2-api-history-support-and-chat-mode (2026-05-15)
+
+- **Jinja2 `autoescape=False` SSTI via corpus content** — `_get_template()` and `_get_chat_template()` both use `autoescape=False`, meaning Jinja2 syntax embedded in indexed corpus chunks would be evaluated as template code. Pre-existing in the generate path; not introduced by story 6-2. Fix requires either `autoescape=True` (breaks `{{ }}` variables) or using `jinja2.Markup` / `escape()` on the context variable before rendering.
+- **Context window overflow silently truncates RAG system message** — When history + context + query exceed the model's context window (gemma4:26b default: ~8192 tokens), Ollama silently truncates from the beginning of the prompt, which is the system message carrying the RAG grounding context. The model then answers from parametric memory while still emitting corpus citations — worst-case hallucination. Mitigation: add `MAX_HISTORY_TURNS` setting (Stories 6-4/6-5 context slider is the planned surface).

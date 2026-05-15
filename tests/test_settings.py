@@ -138,3 +138,45 @@ class TestPromptTemplate:
         with open(self.TEMPLATE_PATH) as f:
             content = f.read()
         assert "{{ query }}" in content
+
+
+class TestChatSystemPromptTemplate:
+    TEMPLATE_PATH = "config/prompts/chat_system.jinja2"
+
+    def test_template_file_exists(self):
+        import os
+        assert os.path.isfile(self.TEMPLATE_PATH), f"Missing: {self.TEMPLATE_PATH}"
+
+    def test_template_is_valid_jinja2(self):
+        with open(self.TEMPLATE_PATH) as f:
+            content = f.read()
+        env = Environment()
+        env.parse(content)
+
+    def test_template_contains_german_instruction(self):
+        with open(self.TEMPLATE_PATH) as f:
+            content = f.read()
+        assert "Antworte auf Deutsch. Zitiere nur Quellen aus dem Kontext." in content
+
+    def test_template_contains_context_variable(self):
+        with open(self.TEMPLATE_PATH) as f:
+            content = f.read()
+        assert "{{ context }}" in content
+
+    def test_template_does_not_contain_query_variable(self):
+        """chat_system.jinja2 must NOT include {{ query }} — query is sent as user message."""
+        with open(self.TEMPLATE_PATH) as f:
+            content = f.read()
+        assert "{{ query }}" not in content
+
+    def test_chat_system_prompt_missing_raises_validation_error(self, monkeypatch, tmp_path):
+        """ValidationError raised when CHAT_SYSTEM_PROMPT_PATH file does not exist."""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("DRIVE_FOLDER_ID", "test-folder-id")
+        monkeypatch.setenv("DRIVE_CREDENTIALS_FILE", "credentials.json")
+        monkeypatch.setenv("CHAT_SYSTEM_PROMPT_PATH", str(tmp_path / "missing.jinja2"))
+        for mod_name in list(sys.modules.keys()):
+            if mod_name.startswith("config"):
+                del sys.modules[mod_name]
+        with pytest.raises((ValidationError, SystemExit)):
+            import config.settings  # noqa: F401

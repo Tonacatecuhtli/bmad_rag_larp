@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     QUERY_MAX_LEN: int = Field(default=2000, gt=0)
     EMBEDDING_MAX_TOKENS: int = Field(default=512, gt=0)
     PROMPT_TEMPLATE_PATH: str = "config/prompts/default.jinja2"
+    CHAT_SYSTEM_PROMPT_PATH: str = "config/prompts/chat_system.jinja2"
 
     # ── Vector Store ─────────────────────────────────────────────────────────
     # Must be cosine — L2 on normalized e5-large vectors produces wrong ranking silently
@@ -61,6 +62,16 @@ class Settings(BaseSettings):
         if not Path(v).exists():
             raise ValueError(
                 f"Prompt template not found: '{v}'. "
+                "Ensure the file exists at the path relative to the project root."
+            )
+        return v
+
+    @field_validator("CHAT_SYSTEM_PROMPT_PATH")
+    @classmethod
+    def validate_chat_system_prompt_exists(cls, v: str) -> str:
+        if not Path(v).exists():
+            raise ValueError(
+                f"Chat system prompt template not found: '{v}'. "
                 "Ensure the file exists at the path relative to the project root."
             )
         return v

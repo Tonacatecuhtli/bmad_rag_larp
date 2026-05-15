@@ -84,7 +84,7 @@ development_status:
   # ── Epic 6: Multi-Turn Conversation & Session Management ──────────────────
   epic-6: in-progress
   6-1-sqlite-conversation-store: done
-  6-2-api-history-support-and-chat-mode: backlog
+  6-2-api-history-support-and-chat-mode: done
   6-3-query-rewriter: backlog
   6-4-ui-conversation-management: backlog
   6-5-context-slider-and-history-wiring: backlog

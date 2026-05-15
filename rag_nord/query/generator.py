@@ -29,6 +29,7 @@ log = structlog.get_logger()
 
 _SNIPPET_MAX_CHARS = 200
 _template_cache: jinja2.Template | None = None
+_chat_template_cache: jinja2.Template | None = None
 
 # Exact phrase the prompt instructs the LLM to return when the answer is absent.
 # Citations are suppressed when the full response matches this sentinel.
@@ -45,6 +46,18 @@ def _get_template() -> jinja2.Template:
         )
         _template_cache = env.get_template(path.name)
     return _template_cache
+
+
+def _get_chat_template() -> jinja2.Template:
+    global _chat_template_cache
+    if _chat_template_cache is None:
+        path = Path(settings.CHAT_SYSTEM_PROMPT_PATH)
+        env = jinja2.Environment(
+            loader=jinja2.FileSystemLoader(str(path.parent)),
+            autoescape=False,
+        )
+        _chat_template_cache = env.get_template(path.name)
+    return _chat_template_cache
 
 
 def _format_context(chunks: list[dict]) -> str:
@@ -80,7 +93,11 @@ def _build_citations(chunks: list[dict]) -> list[dict]:
     return citations
 
 
-async def generate(query_text: str, result: RetrieveResult) -> AsyncGenerator[dict, None]:
+async def generate(
+    query_text: str,
+    result: RetrieveResult,
+    history: list[dict] | None = None,
+) -> AsyncGenerator[dict, None]:
     """Stream an Ollama response for the query and assembled context.
 
     Yields SSE event dicts in order:
@@ -91,13 +108,20 @@ async def generate(query_text: str, result: RetrieveResult) -> AsyncGenerator[di
 
     No Ollama call is made when result.no_match is True (fast null path).
 
+    When history is non-empty, uses Ollama /api/chat with a messages array
+    (system + history + user query). When history is empty or None, uses
+    /api/generate with the standard prompt template (backward-compatible path).
+
     Args:
         query_text: The raw German query string.
         result: Output from retriever.retrieve() — chunks + flags.
+        history: Optional list of prior conversation turns
+            (each a dict with "role" and "content" keys). Defaults to [].
 
     Yields:
         SSE event dicts. Always ends with {"type": "done"} or {"type": "error", ...}.
     """
+    history = history or []
     log.info(
         "generator.start",
         fallback_used=result.fallback_used,
@@ -118,18 +142,33 @@ async def generate(query_text: str, result: RetrieveResult) -> AsyncGenerator[di
     # AC1+AC2+AC3+AC5: all raising paths (template, httpx, JSON, citations) inside try
     try:
         context_str = _format_context(result.chunks)
-        prompt = _get_template().render(context=context_str, query=query_text)
 
         done_received = False
         response_tokens: list[str] = []
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(settings.OLLAMA_REQUEST_TIMEOUT)
         ) as client:
-            async with client.stream(
-                "POST",
-                f"{settings.OLLAMA_BASE_URL}/api/generate",
-                json={"model": settings.OLLAMA_MODEL, "prompt": prompt, "stream": True},
-            ) as response:
+            if history:
+                system_content = _get_chat_template().render(context=context_str)
+                messages = [
+                    {"role": "system", "content": system_content},
+                    *history,
+                    {"role": "user", "content": query_text},
+                ]
+                request_ctx = client.stream(
+                    "POST",
+                    f"{settings.OLLAMA_BASE_URL}/api/chat",
+                    json={"model": settings.OLLAMA_MODEL, "messages": messages, "stream": True},
+                )
+            else:
+                prompt = _get_template().render(context=context_str, query=query_text)
+                request_ctx = client.stream(
+                    "POST",
+                    f"{settings.OLLAMA_BASE_URL}/api/generate",
+                    json={"model": settings.OLLAMA_MODEL, "prompt": prompt, "stream": True},
+                )
+
+            async with request_ctx as response:
                 response.raise_for_status()
                 async for line in response.aiter_lines():
                     if not line:
@@ -137,7 +176,11 @@ async def generate(query_text: str, result: RetrieveResult) -> AsyncGenerator[di
                     data = json.loads(line)
                     if data.get("error"):
                         raise RuntimeError(f"Ollama error: {data['error']}")
-                    token = data.get("response", "")
+                    token = (
+                        (data.get("message") or {}).get("content", "")
+                        if history
+                        else data.get("response", "")
+                    )
                     if token:
                         response_tokens.append(token)
                         yield {"type": "token", "content": token}
