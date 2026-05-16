@@ -332,9 +332,11 @@ with st.sidebar:
     context_n = st.slider(
         f"Kontext: {n} vorherige Nachrichten",
         min_value=0,
-        max_value=10,
+        max_value=30,
         key="context_window_n",
     )
+    if context_n > 12:
+        st.warning(f"⚠️ {context_n} Nachrichten ({context_n // 2} Gesprächsrunden) — Kontextfenster könnte überlaufen.")
 
 # ── Chat history ──────────────────────────────────────────────────────────────
 

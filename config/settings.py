@@ -53,7 +53,7 @@ class Settings(BaseSettings):
 
     # ── Web UI ───────────────────────────────────────────────────────────────
     UI_PAGE_TITLE: str = "Rag Nord — LARP Wissenssuche"
-    UI_CONTEXT_WINDOW_DEFAULT: int = Field(default=3, ge=0, le=10)
+    UI_CONTEXT_WINDOW_DEFAULT: int = Field(default=6, ge=0, le=30)
 
     # ── Logging ──────────────────────────────────────────────────────────────
     LOG_LEVEL: str = "INFO"
