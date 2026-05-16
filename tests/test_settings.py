@@ -64,6 +64,8 @@ class TestDefaults:
         assert s.CHROMA_DISTANCE_FN == "cosine"
         assert s.CHROMA_COLLECTION_NAME == "rag_nord"
         assert s.TESSERACT_LANG == "deu"
+        assert s.UI_PAGE_TITLE == "Rag Nord — LARP Wissenssuche"
+        assert s.UI_CONTEXT_WINDOW_DEFAULT == 6
 
     def test_required_vars_set_correctly(self, monkeypatch):
         s = _reload_settings(monkeypatch)
@@ -92,12 +94,25 @@ class TestEnvOverrides:
         s = _reload_settings(monkeypatch, {"CHROMA_COLLECTION_NAME": "my_corpus"})
         assert s.CHROMA_COLLECTION_NAME == "my_corpus"
 
+    def test_context_window_default_override(self, monkeypatch):
+        s = _reload_settings(monkeypatch, {"UI_CONTEXT_WINDOW_DEFAULT": "0"})
+        assert s.UI_CONTEXT_WINDOW_DEFAULT == 0
+
+    def test_context_window_default_too_large_raises(self, monkeypatch):
+        with pytest.raises(ValidationError):
+            _reload_settings(monkeypatch, {"UI_CONTEXT_WINDOW_DEFAULT": "31"})
+
+    def test_context_window_default_negative_raises(self, monkeypatch):
+        with pytest.raises(ValidationError):
+            _reload_settings(monkeypatch, {"UI_CONTEXT_WINDOW_DEFAULT": "-1"})
+
 
 class TestTesseractValidator:
     def test_invalid_tesseract_lang_raises(self, monkeypatch):
-        """Setting a non-existent Tesseract language should raise ValidationError."""
-        with pytest.raises((ValidationError, SystemExit, ValueError)):
-            _reload_settings(monkeypatch, {"TESSERACT_LANG": "zzz_nonexistent_lang"})
+        """Setting a non-existent Tesseract language should raise ValueError."""
+        s = _reload_settings(monkeypatch, {"TESSERACT_LANG": "zzz_nonexistent_lang"})
+        with pytest.raises(ValueError):
+            s.validate_tesseract_language()
 
     def test_deu_is_available(self, monkeypatch):
         """Default 'deu' language must be installed — requires: brew install tesseract-lang."""
@@ -136,3 +151,45 @@ class TestPromptTemplate:
         with open(self.TEMPLATE_PATH) as f:
             content = f.read()
         assert "{{ query }}" in content
+
+
+class TestChatSystemPromptTemplate:
+    TEMPLATE_PATH = "config/prompts/chat_system.jinja2"
+
+    def test_template_file_exists(self):
+        import os
+        assert os.path.isfile(self.TEMPLATE_PATH), f"Missing: {self.TEMPLATE_PATH}"
+
+    def test_template_is_valid_jinja2(self):
+        with open(self.TEMPLATE_PATH) as f:
+            content = f.read()
+        env = Environment()
+        env.parse(content)
+
+    def test_template_contains_german_instruction(self):
+        with open(self.TEMPLATE_PATH) as f:
+            content = f.read()
+        assert "Antworte auf Deutsch. Zitiere nur Quellen aus dem Kontext." in content
+
+    def test_template_contains_context_variable(self):
+        with open(self.TEMPLATE_PATH) as f:
+            content = f.read()
+        assert "{{ context }}" in content
+
+    def test_template_does_not_contain_query_variable(self):
+        """chat_system.jinja2 must NOT include {{ query }} — query is sent as user message."""
+        with open(self.TEMPLATE_PATH) as f:
+            content = f.read()
+        assert "{{ query }}" not in content
+
+    def test_chat_system_prompt_missing_raises_validation_error(self, monkeypatch, tmp_path):
+        """ValidationError raised when CHAT_SYSTEM_PROMPT_PATH file does not exist."""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("DRIVE_FOLDER_ID", "test-folder-id")
+        monkeypatch.setenv("DRIVE_CREDENTIALS_FILE", "credentials.json")
+        monkeypatch.setenv("CHAT_SYSTEM_PROMPT_PATH", str(tmp_path / "missing.jinja2"))
+        for mod_name in list(sys.modules.keys()):
+            if mod_name.startswith("config"):
+                del sys.modules[mod_name]
+        with pytest.raises((ValidationError, SystemExit)):
+            import config.settings  # noqa: F401

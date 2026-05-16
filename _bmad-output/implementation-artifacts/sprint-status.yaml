@@ -1,5 +1,5 @@
 # generated: 2026-05-06
-# last_updated: 2026-05-09
+# last_updated: 2026-05-15
 # project: bmad_rag_larp
 # project_key: NOKEY
 # tracking_system: file-system
@@ -35,7 +35,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 
 generated: 2026-05-06
-last_updated: 2026-05-09
+last_updated: 2026-05-15
 project: bmad_rag_larp
 project_key: NOKEY
 tracking_system: file-system
@@ -80,3 +80,13 @@ development_status:
   5-3-stop-response-copy-and-error-states: done
   5-4-streaming-progress-indicators: done
   epic-5-retrospective: optional
+
+  # ── Epic 6: Multi-Turn Conversation & Session Management ──────────────────
+  epic-6: in-progress
+  6-1-sqlite-conversation-store: done
+  6-2-api-history-support-and-chat-mode: done
+  6-3-query-rewriter: done
+  6-4-ui-conversation-management: done
+  last_updated: "2026-05-15"
+  6-5-context-slider-and-history-wiring: done
+  epic-6-retrospective: optional

@@ -1,5 +1,5 @@
 ---
-stepsCompleted: ['step-01-validate-prerequisites', 'step-02-design-epics', 'step-03-create-stories', 'step-04-final-validation']
+stepsCompleted: ['step-01-validate-prerequisites', 'step-02-design-epics', 'step-03-create-stories', 'step-04-final-validation', 'epic-6-added-2026-05-15']
 inputDocuments:
   - _bmad-output/planning-artifacts/prd.md
   - _bmad-output/planning-artifacts/architecture.md
@@ -52,8 +52,13 @@ FR35: System prevents concurrent ingest runs and surfaces a clear error if re-tr
 FR37: Developer can install and run the full system from a GitHub clone in under 30 minutes using documented setup steps
 FR38: Developer can configure Drive credentials, embedding model, and LLM model via environment variables or a config file
 FR39: Developer can run the ground-truth test suite to validate retrieval quality against known query/answer pairs (launch gate: recall@5 ≥ 0.80)
+FR40: Librarian can start a new conversation from the UI, clearing the active session without losing previous conversations
+FR41: The system persists all conversations in SQLite; each conversation has an auto-generated title derived from the first 1–5 messages (heuristic: first 60 characters of the first user message, extended with keywords from messages 2–5 if available)
+FR42: Librarian can view a list of past conversations in the UI sidebar, identified by auto-generated title and creation timestamp, and select any to resume
+FR43: Resuming a conversation displays its full message history; new queries sent in a resumed conversation send only the last N messages to the LLM (N controlled by context slider); full history is display-only
+FR44: Librarian can delete individual conversations from the history list; deletion is permanent after an in-UI confirmation step
 
-*(Growth — out of scope for MVP: FR30 multi-turn session context; FR36 incremental sync)*
+*(Growth — out of scope for MVP: FR30 multi-turn session context; FR36 incremental sync; FR40–FR44 conversation management)*
 
 ### NonFunctional Requirements
 
@@ -140,6 +145,12 @@ FR35: Epic 2 — Concurrency lock (data/.ingest.lock)
 FR37: Epic 1 — Clone-to-query < 30 min setup
 FR38: Epic 1 — Configure via env vars / config file
 FR39: Epic 4 — Ground-truth test suite (recall@5 ≥ 0.80)
+FR30: Epic 6 — Multi-turn context: query rewriting + history to Ollama /api/chat + context window slider
+FR40: Epic 6 — New conversation button
+FR41: Epic 6 — SQLite conversation persistence + auto-title
+FR42: Epic 6 — Sidebar conversation list + resume
+FR43: Epic 6 — Resume displays full history; LLM receives last N turns per slider
+FR44: Epic 6 — Delete conversation with confirmation
 ```
 
 ## Epic List
@@ -169,6 +180,11 @@ A librarian can submit a German natural-language query and receive a grounded, c
 A librarian can use the Streamlit web UI to submit queries, read streaming answers with clickable citation cards (filename + page + snippet + Drive link), stop in-progress responses, copy answers, and see graceful null or error states.
 **FRs covered:** FR24, FR25, FR26, FR27, FR28, FR29
 **NFRs:** NFR-P4
+
+### Epic 6: Multi-Turn Conversation & Session Management
+A librarian can have multi-turn conversations where follow-up questions with pronouns and implicit references are understood, previous conversations are persisted and resumable from a sidebar, and a context slider controls how many prior turns the LLM sees.
+**FRs covered:** FR30, FR40, FR41, FR42, FR43, FR44
+**NFRs:** NFR-P1, NFR-P4
 
 <!-- Repeat for each epic in epics_list (N = 1, 2, 3...) -->
 
@@ -692,3 +708,184 @@ So that I know my query is being processed and am not staring at a blank screen 
 **Given** an error occurs (connection, timeout, server),
 **Then** the status message is cleared and the German error message is shown in the chat (as per Story 5.3 behaviour).
 
+## Epic 6: Multi-Turn Conversation & Session Management
+
+A librarian can have multi-turn conversations where follow-up questions using pronouns or implicit references (e.g. "Und sein Bruder?") are correctly resolved via query rewriting before retrieval, previous conversations are persisted in SQLite and resumable from a sidebar, and a context slider controls how many prior turns influence each new answer.
+
+### Story 6-1: SQLite Conversation Store
+
+As a **developer**,
+I want a `conversations` and `conversation_messages` schema in `data/metadata.db` with full CRUD in `rag_nord/metadata/store.py`,
+So that all conversations and their messages are durably persisted and all other Epic 6 stories have a stable data layer to build on.
+
+**Acceptance Criteria:**
+
+**Given** `store.init_db()` is called on a fresh database,
+**When** the schema is applied,
+**Then** two new tables exist: `conversations` (id TEXT PK, title TEXT, created_at TEXT, updated_at TEXT) and `conversation_messages` (id TEXT PK, conversation_id TEXT FK→conversations.id ON DELETE CASCADE, role TEXT CHECK(role IN ('user','assistant')), content TEXT, citations TEXT, created_at TEXT).
+
+**Given** `store.create_conversation()` is called,
+**When** it returns,
+**Then** a new row exists in `conversations` with a UUID id, a NULL or empty title, and the current UTC timestamp in both `created_at` and `updated_at`.
+
+**Given** `store.append_message(conversation_id, role, content, citations=None)` is called,
+**When** the message is stored,
+**Then** a new row exists in `conversation_messages`; citations are stored as a JSON string (or NULL); `conversations.updated_at` is updated to the current UTC timestamp.
+
+**Given** `store.update_conversation_title(conversation_id, title)` is called,
+**When** it returns,
+**Then** the `conversations.title` column holds the new value and `updated_at` is refreshed.
+
+**Given** `store.list_conversations()` is called,
+**When** it returns,
+**Then** a list of `(id, title, created_at, updated_at)` rows is returned ordered by `updated_at DESC`.
+
+**Given** `store.get_conversation_messages(conversation_id)` is called,
+**When** it returns,
+**Then** all messages for that conversation are returned as a list of dicts ordered by `created_at ASC`; `citations` field is deserialized from JSON (empty list if NULL).
+
+**Given** `store.delete_conversation(conversation_id)` is called,
+**When** it returns,
+**Then** the conversation row and all its messages are removed (CASCADE); no error if id not found.
+
+**Given** `data/chat_history.json` exists when the app starts for the first time after this story ships,
+**When** `store.migrate_chat_history_json()` is called,
+**Then** the JSON messages are imported as a single conversation titled "Importierte Unterhaltung" and `chat_history.json` is renamed to `chat_history.json.migrated`; the function is a no-op if the file does not exist.
+
+**And** all new store functions have unit tests in `tests/test_store.py` covering the happy path and the delete/cascade behavior.
+
+### Story 6-2: API History Support & Chat Mode
+
+As a **developer**,
+I want `POST /api/query` to accept an optional `history` array and `rag_nord/query/generator.py` to use Ollama's `/api/chat` endpoint,
+So that the LLM can produce coherent follow-up answers that reference prior turns without hallucinating context it was never given.
+
+**Acceptance Criteria:**
+
+**Given** a `POST /api/query` request body `{"query": "...", "history": [{"role": "user", "content": "..."}, {"role": "assistant", "content": "..."}]}`,
+**When** the endpoint receives the request,
+**Then** `history` is passed through to `generator.generate()` alongside `query_text` and `result`; the field is optional and defaults to `[]`.
+
+**Given** `generator.generate(query_text, result, history=[])` is called with a non-empty history,
+**When** the Ollama request is assembled,
+**Then** the request goes to `/api/chat` (not `/api/generate`) with a `messages` array structured as: system message (prompt template rendered with context), followed by interleaved `history` turns, followed by the current user query.
+
+**Given** `generator.generate()` is called with `history=[]`,
+**When** the Ollama request is assembled,
+**Then** behaviour is identical to the current story 4.2 implementation — no regression.
+
+**Given** a new `config/prompts/chat_system.jinja2` system prompt template,
+**When** loaded via a new `settings.CHAT_SYSTEM_PROMPT_PATH` (default: `config/prompts/chat_system.jinja2`),
+**Then** it renders with `{{ context }}` filled from retrieved chunks; the template instructs the LLM to answer in German and cite only from the provided context.
+
+**Given** the Ollama `/api/chat` stream returns tokens,
+**When** they are processed,
+**Then** the existing SSE event schema is preserved unchanged — `{type: token}`, `{type: citation}`, `{type: done}`, `{type: error}`; UI receives the same events as before (no UI changes required in this story).
+
+**And** `tests/test_generator.py` is updated to cover the history-present and history-absent paths with a mocked Ollama client.
+
+### Story 6-3: Query Rewriter
+
+As a **developer**,
+I want `rag_nord/query/rewriter.py` to reformulate implicit/referential follow-up queries into standalone search queries before retrieval,
+So that "Und sein Bruder?" retrieves the correct chunks (e.g. "Gawans Bruder") instead of returning empty results.
+
+**Acceptance Criteria:**
+
+**Given** `rewriter.rewrite(query, history)` is called with a non-empty history,
+**When** it returns,
+**Then** a single non-streaming Ollama `/api/generate` call is made with a short German instruction prompt asking the model to rewrite the query as a standalone search term; the returned string is used as the retrieval query (not the original).
+
+**Given** `rewriter.rewrite(query, history=[])` is called with empty history,
+**When** it returns,
+**Then** the original `query` is returned unchanged — no Ollama call is made.
+
+**Given** `settings.QUERY_REWRITE_ENABLED = False`,
+**When** `rewriter.rewrite()` is called,
+**Then** the original query is always returned unchanged regardless of history.
+
+**Given** the Ollama rewrite call fails (timeout, error),
+**When** the exception is caught,
+**Then** the original query is returned as a fallback and a `log.warning("rewriter.fallback")` is emitted — retrieval is never blocked by a rewrite failure.
+
+**Given** `rag_nord/api/app.py` handles a query,
+**When** `history` is present in the request,
+**Then** `rewriter.rewrite(query_text, history)` is called before `retriever.retrieve()`; the rewritten query is passed to `retrieve()` but the original `query_text` is passed to `generator.generate()` so the LLM sees what the librarian actually typed.
+
+**And** `tests/test_rewriter.py` covers: empty history returns original, non-empty history calls Ollama and returns rewritten string, Ollama failure returns original with warning.
+
+**And** `settings.py` gains `QUERY_REWRITE_ENABLED: bool = True` with `.env.example` entry.
+
+### Story 6-4: UI Conversation Management
+
+As a **librarian**,
+I want a sidebar showing my past conversations with options to start a new one, resume an old one, or delete one,
+So that I can organise my research sessions and return to a previous topic without losing my work.
+
+**Acceptance Criteria:**
+
+**Given** the Streamlit app loads for the first time (no conversations in SQLite),
+**When** the page renders,
+**Then** a new conversation is automatically created in SQLite and becomes the active session; the sidebar shows it with a placeholder title "Neue Unterhaltung".
+
+**Given** the sidebar is visible,
+**When** I look at it,
+**Then** a "➕ Neue Unterhaltung" button is visible at the top, followed by a list of past conversations showing title and creation date, newest first.
+
+**Given** I click "➕ Neue Unterhaltung",
+**When** the page reruns,
+**Then** a new conversation is created and activated; the chat area is empty; the old conversation remains in the sidebar list with its messages intact.
+
+**Given** I click a past conversation in the sidebar list,
+**When** the page reruns,
+**Then** that conversation becomes active; its full message history is displayed in the chat area in chronological order, including citation cards.
+
+**Given** a conversation has at least one user message,
+**When** the first message is saved,
+**Then** `store.update_conversation_title()` is called with the first 60 characters of the first user message (stripped of whitespace); the sidebar title updates on the next rerun.
+
+**Given** I click the delete icon (🗑️) next to a conversation,
+**When** the icon is clicked,
+**Then** a confirmation widget appears inline in the sidebar (e.g. an expander or a `st.warning` with a "Ja, löschen" button); deletion only executes after confirmation.
+
+**Given** I confirm deletion of the active conversation,
+**When** the deletion completes,
+**Then** a new empty conversation is created and activated automatically; the deleted conversation no longer appears in the sidebar.
+
+**Given** I confirm deletion of a non-active conversation,
+**When** the deletion completes,
+**Then** the active conversation and chat area are unchanged; the deleted entry disappears from the sidebar list.
+
+### Story 6-5: Context Slider & History Wiring
+
+As a **librarian**,
+I want a sidebar slider that controls how many previous messages are included when I send a new query,
+So that I can tune how much context the system uses — from fully stateless (0) to deep multi-turn (up to 10).
+
+**Acceptance Criteria:**
+
+**Given** the sidebar is visible,
+**When** I look below the conversation list,
+**Then** a slider labelled "Kontext: N vorherige Nachrichten" is shown with range 0–10 and a default of `settings.UI_CONTEXT_WINDOW_DEFAULT` (default: 3); the current value N is displayed in the label.
+
+**Given** I set the slider to N > 0 and submit a query,
+**When** the API request is assembled,
+**Then** the last N messages from the active conversation (alternating user/assistant turns, most recent last) are included as `history` in the `POST /api/query` body.
+
+**Given** I set the slider to 0 and submit a query,
+**When** the API request is assembled,
+**Then** `history` is an empty list `[]`; the query is fully stateless — no rewriting, no LLM history.
+
+**Given** the active conversation has fewer messages than N,
+**When** the API request is assembled,
+**Then** all available messages are included (no error, no padding).
+
+**Given** a response completes successfully,
+**When** the assistant message is saved to SQLite,
+**Then** `store.append_message()` is called for both the user turn and the assistant turn with their respective content and citations.
+
+**Given** the app is reloaded or the conversation is resumed,
+**When** the slider value is read,
+**Then** it resets to `settings.UI_CONTEXT_WINDOW_DEFAULT` — slider position is not persisted across page loads.
+
+**And** `settings.py` gains `UI_CONTEXT_WINDOW_DEFAULT: int = 3` with `.env.example` entry (default commented out).

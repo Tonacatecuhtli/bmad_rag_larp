@@ -14,7 +14,7 @@ import asyncio
 import json
 import sys
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator
+from typing import AsyncGenerator, Literal
 
 import httpx
 import structlog
@@ -29,6 +29,7 @@ from rag_nord.embeddings import encoder
 from rag_nord.index import chroma
 from rag_nord.query.generator import generate
 from rag_nord.query.retriever import retrieve
+from rag_nord.query.rewriter import rewrite as rewrite_query
 
 log = structlog.get_logger()
 
@@ -43,12 +44,20 @@ async def _startup_validate() -> None:
     exits with a non-zero code and the operator sees an actionable message.
 
     Checks (in order):
+      0. Tesseract — verify configured language pack is installed
       1. Encoder — eager init resolves TOCTOU race in encoder._model singleton
       2. Chroma  — eager init resolves TOCTOU race in chroma._collection singleton
       3. Ollama  — GET /api/tags, verify settings.OLLAMA_MODEL is listed
-
-    Note: Tesseract deu is already validated by Settings() at import time.
     """
+    # 0. Tesseract language pack
+    try:
+        settings.validate_tesseract_language()
+        log.info("startup.tesseract_ok", lang=settings.TESSERACT_LANG)
+    except Exception as exc:
+        log.critical("startup.tesseract_failed", error=str(exc))
+        print(f"STARTUP FAILED: Tesseract check failed: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+
     # 1. Encoder — eager initialisation
     try:
         encoder.encode("ping", mode="query")
@@ -105,12 +114,18 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Rag Nord Query API", lifespan=lifespan)
 
 
+class HistoryMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+
+
 class QueryRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
     # Field aliased to "query" so clients POST {"query": "..."};
     # named query_text internally to avoid the encoder prefix guard scanner
     # (which flags bare `query: ` strings outside encoder.py).
     query_text: str = Field(alias="query")
+    history: list[HistoryMessage] = Field(default_factory=list)
 
 
 @app.post("/api/query")
@@ -148,14 +163,16 @@ async def query_endpoint(body: QueryRequest, request: Request):
 
         async with _query_lock:
             try:
-                result = retrieve(body.query_text)
+                history_dicts = [m.model_dump() for m in body.history]
+                retrieval_query = await rewrite_query(body.query_text, history_dicts)
+                result = retrieve(retrieval_query)
                 n = len(result.chunks)
                 if n == 0:
                     yield json.dumps({"type": "status", "message": "📚 Keine passenden Abschnitte gefunden."})
                 else:
                     plural = "r Abschnitt" if n == 1 else " Abschnitte"
                     yield json.dumps({"type": "status", "message": f"📚 {n} relevante{plural} gefunden — generiere Antwort..."})
-                async for event in generate(body.query_text, result):
+                async for event in generate(body.query_text, result, history=history_dicts):
                     if await request.is_disconnected():
                         log.info("api.client_disconnected")
                         return

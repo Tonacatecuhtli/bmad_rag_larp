@@ -9,7 +9,7 @@ import logging
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -39,7 +39,9 @@ class Settings(BaseSettings):
     RETRIEVAL_DISTANCE_THRESHOLD: float = Field(default=0.5, ge=0.0, le=2.0)
     QUERY_MAX_LEN: int = Field(default=2000, gt=0)
     EMBEDDING_MAX_TOKENS: int = Field(default=512, gt=0)
+    QUERY_REWRITE_ENABLED: bool = True
     PROMPT_TEMPLATE_PATH: str = "config/prompts/default.jinja2"
+    CHAT_SYSTEM_PROMPT_PATH: str = "config/prompts/chat_system.jinja2"
 
     # ── Vector Store ─────────────────────────────────────────────────────────
     # Must be cosine — L2 on normalized e5-large vectors produces wrong ranking silently
@@ -48,6 +50,10 @@ class Settings(BaseSettings):
 
     # ── OCR ──────────────────────────────────────────────────────────────────
     TESSERACT_LANG: str = "deu"
+
+    # ── Web UI ───────────────────────────────────────────────────────────────
+    UI_PAGE_TITLE: str = "Rag Nord — LARP Wissenssuche"
+    UI_CONTEXT_WINDOW_DEFAULT: int = Field(default=6, ge=0, le=30)
 
     # ── Logging ──────────────────────────────────────────────────────────────
     LOG_LEVEL: str = "INFO"
@@ -62,9 +68,21 @@ class Settings(BaseSettings):
             )
         return v
 
-    @model_validator(mode="after")
-    def validate_tesseract_language(self) -> "Settings":
+    @field_validator("CHAT_SYSTEM_PROMPT_PATH")
+    @classmethod
+    def validate_chat_system_prompt_exists(cls, v: str) -> str:
+        if not Path(v).exists():
+            raise ValueError(
+                f"Chat system prompt template not found: '{v}'. "
+                "Ensure the file exists at the path relative to the project root."
+            )
+        return v
+
+    def validate_tesseract_language(self) -> None:
         """Verify the configured Tesseract language pack is installed.
+
+        Called explicitly at API/ingestion startup — not at import time — so that
+        processes that don't use OCR (e.g. the web UI) can import settings safely.
 
         Tesseract silently falls back to English if the language pack is missing,
         producing garbage OCR output with no error. Fail fast at startup instead.
@@ -90,7 +108,6 @@ class Settings(BaseSettings):
                     f"Run: brew install tesseract tesseract-lang\n"
                     f"Available languages: {available}"
                 )
-        return self
 
 
 settings = Settings()

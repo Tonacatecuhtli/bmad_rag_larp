@@ -66,6 +66,12 @@ OLLAMA_LINES = [
     '{"response": "", "done": true}',
 ]
 
+OLLAMA_CHAT_LINES = [
+    '{"message": {"role": "assistant", "content": "Die"}, "done": false}',
+    '{"message": {"role": "assistant", "content": " Inquisition"}, "done": false}',
+    '{"message": {"role": "assistant", "content": ""}, "done": true}',
+]
+
 # Patch target: where AsyncClient is *used*, not defined.
 _HTTPX_PATCH = "rag_nord.query.generator.httpx.AsyncClient"
 
@@ -475,3 +481,140 @@ def test_build_citations_deduplicates():
 
 def test_build_citations_empty_chunks():
     assert _build_citations([]) == []
+
+
+# ── Story 6-2: History / chat mode ────────────────────────────────────────────
+
+_HISTORY = [
+    {"role": "user", "content": "Was ist Magie?"},
+    {"role": "assistant", "content": "Magie ist eine Kraft..."},
+]
+
+
+def _make_capturing_stream_mock(lines: list[str], capture: dict):
+    """Like _make_stream_mock but also records the URL and request JSON."""
+    mock_response = AsyncMock()
+    mock_response.__aenter__ = AsyncMock(return_value=mock_response)
+    mock_response.__aexit__ = AsyncMock(return_value=False)
+    mock_response.raise_for_status = MagicMock()
+
+    async def _aiter_lines():
+        for line in lines:
+            yield line
+
+    mock_response.aiter_lines = _aiter_lines
+
+    mock_client = AsyncMock()
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=False)
+
+    def _capture_stream(method, url, json, **kwargs):
+        capture["url"] = url
+        capture["json"] = json
+        return mock_response
+
+    mock_client.stream = MagicMock(side_effect=_capture_stream)
+    return mock_client
+
+
+@patch(_HTTPX_PATCH)
+async def test_history_absent_uses_generate_endpoint(mock_client_cls):
+    """No history → Ollama /api/generate endpoint."""
+    capture = {}
+    mock_client_cls.return_value = _make_capturing_stream_mock(OLLAMA_LINES, capture)
+    result = RetrieveResult(chunks=[_make_chunk()])
+    _ = [e async for e in generate("test", result)]
+    assert capture["url"].endswith("/api/generate")
+
+
+@patch(_HTTPX_PATCH)
+async def test_history_empty_list_uses_generate_endpoint(mock_client_cls):
+    """Explicitly empty history list → /api/generate (AC3 non-regression)."""
+    capture = {}
+    mock_client_cls.return_value = _make_capturing_stream_mock(OLLAMA_LINES, capture)
+    result = RetrieveResult(chunks=[_make_chunk()])
+    _ = [e async for e in generate("test", result, history=[])]
+    assert capture["url"].endswith("/api/generate")
+
+
+@patch(_HTTPX_PATCH)
+async def test_history_present_uses_chat_endpoint(mock_client_cls):
+    """Non-empty history → Ollama /api/chat endpoint."""
+    capture = {}
+    mock_client_cls.return_value = _make_capturing_stream_mock(OLLAMA_CHAT_LINES, capture)
+    result = RetrieveResult(chunks=[_make_chunk()])
+    _ = [e async for e in generate("Und die Kosten?", result, history=_HISTORY)]
+    assert capture["url"].endswith("/api/chat")
+
+
+@patch(_HTTPX_PATCH)
+async def test_history_present_messages_structure(mock_client_cls):
+    """Messages array = [system, *history, user_query]."""
+    capture = {}
+    mock_client_cls.return_value = _make_capturing_stream_mock(OLLAMA_CHAT_LINES, capture)
+    result = RetrieveResult(chunks=[_make_chunk()])
+    _ = [e async for e in generate("Und die Kosten?", result, history=_HISTORY)]
+    messages = capture["json"]["messages"]
+    assert len(messages) == len(_HISTORY) + 2  # system + history turns + user query
+    assert messages[0]["role"] == "system"
+    assert messages[1] == _HISTORY[0]
+    assert messages[2] == _HISTORY[1]
+    assert messages[-1] == {"role": "user", "content": "Und die Kosten?"}
+
+
+@patch(_HTTPX_PATCH)
+async def test_history_present_system_message_contains_context(mock_client_cls):
+    """System message content must contain the formatted chunk context."""
+    capture = {}
+    mock_client_cls.return_value = _make_capturing_stream_mock(OLLAMA_CHAT_LINES, capture)
+    chunk = _make_chunk(filename="Codex.pdf", document="Der Ordenskodex regelt...")
+    result = RetrieveResult(chunks=[chunk])
+    _ = [e async for e in generate("Und die Kosten?", result, history=_HISTORY)]
+    system_content = capture["json"]["messages"][0]["content"]
+    assert "Codex.pdf" in system_content
+    assert "Der Ordenskodex regelt..." in system_content
+
+
+@patch(_HTTPX_PATCH)
+async def test_history_present_token_extraction_uses_message_content(mock_client_cls):
+    """Chat-format token extraction reads data['message']['content']."""
+    mock_client_cls.return_value = _make_stream_mock(OLLAMA_CHAT_LINES)
+    result = RetrieveResult(chunks=[_make_chunk()])
+    events = [e async for e in generate("test", result, history=_HISTORY)]
+    token_events = [e for e in events if e["type"] == "token"]
+    assert [e["content"] for e in token_events] == ["Die", " Inquisition"]
+
+
+@patch(_HTTPX_PATCH)
+async def test_history_present_done_event_last(mock_client_cls):
+    """Chat path still ends with a done event."""
+    mock_client_cls.return_value = _make_stream_mock(OLLAMA_CHAT_LINES)
+    result = RetrieveResult(chunks=[_make_chunk()])
+    events = [e async for e in generate("test", result, history=_HISTORY)]
+    assert events[-1] == {"type": "done"}
+
+
+@patch(_HTTPX_PATCH)
+async def test_no_match_fast_path_unaffected_by_history(mock_client_cls):
+    """no_match=True → fast path regardless of history; Ollama never called."""
+    result = RetrieveResult(no_match=True)
+    events = [e async for e in generate("test", result, history=_HISTORY)]
+    mock_client_cls.assert_not_called()
+    assert events[0] == {"type": "token", "content": _NO_ANSWER_SENTINEL}
+    assert events[-1] == {"type": "done"}
+
+
+@patch(_HTTPX_PATCH)
+async def test_chat_null_message_field_does_not_crash(mock_client_cls):
+    """Ollama /api/chat done frame with explicit null 'message' must not AttributeError."""
+    null_message_lines = [
+        '{"message": {"role": "assistant", "content": "Antwort"}, "done": false}',
+        '{"message": null, "done": true}',
+    ]
+    mock_client_cls.return_value = _make_stream_mock(null_message_lines)
+    result = RetrieveResult(chunks=[_make_chunk()])
+    events = [e async for e in generate("test", result, history=_HISTORY)]
+    token_events = [e for e in events if e["type"] == "token"]
+    assert [e["content"] for e in token_events] == ["Antwort"]
+    assert events[-1] == {"type": "done"}
+

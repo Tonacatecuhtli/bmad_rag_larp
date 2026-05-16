@@ -102,3 +102,26 @@
 
 - `st.caption` renders Markdown — a snippet containing `[text](url)` syntax becomes a live clickable link; LARP corpus is controlled content so risk is minimal; harden with `st.text` or markdown-escaping in Story 5.3 [`ui/app.py:_render_citation_cards`]
 - Only one of `page_start`/`page_end` present → the available page number is silently dropped; API schema guarantees both or neither so this is a server-side bug scenario; guard can be added as a minor hardening pass [`ui/app.py:_citation_card_html`]
+
+## Deferred from: code review of 6-1-sqlite-conversation-store (2026-05-15)
+
+- **Non-deterministic message ordering for same-microsecond timestamps** — `ORDER BY created_at ASC` has no tiebreaker column; two rapid `append_message` calls sharing the same timestamp produce undefined ordering. Requires schema change (e.g. adding a `sequence INTEGER` column or using `ROWID` in `ORDER BY`). [rag_nord/metadata/store.py:get_conversation_messages]
+- **`update_conversation_title` has no not-found log warning** — inconsistent with `suppress_file`, which logs a warning when `rowcount == 0`. Low priority quality improvement for consistency. [rag_nord/metadata/store.py:update_conversation_title]
+
+## Deferred from: code review of 6-2-api-history-support-and-chat-mode (2026-05-15)
+
+- **Jinja2 `autoescape=False` SSTI via corpus content** — `_get_template()` and `_get_chat_template()` both use `autoescape=False`, meaning Jinja2 syntax embedded in indexed corpus chunks would be evaluated as template code. Pre-existing in the generate path; not introduced by story 6-2. Fix requires either `autoescape=True` (breaks `{{ }}` variables) or using `jinja2.Markup` / `escape()` on the context variable before rendering.
+- **Context window overflow silently truncates RAG system message** — When history + context + query exceed the model's context window (gemma4:26b default: ~8192 tokens), Ollama silently truncates from the beginning of the prompt, which is the system message carrying the RAG grounding context. The model then answers from parametric memory while still emitting corpus citations — worst-case hallucination. Mitigation: add `MAX_HISTORY_TURNS` setting (Stories 6-4/6-5 context slider is the planned surface).
+
+## Deferred from: code review of 6-3-query-rewriter (2026-05-15)
+
+- **Double-entry risk if caller includes current user turn as last history item** — `history[-6:]` is formatted into `history_text`, then the same query is appended as `"Aktuelle Frage: {query}"`. If the caller mistakenly includes the in-flight query as the last history turn, it appears twice in the prompt. By AC5 contract, `history` contains only prior turns; this is a caller-contract responsibility. [rag_nord/query/rewriter.py:48-53]
+
+## Deferred from: code review of 6-4-ui-conversation-management (2026-05-15)
+
+- `migrate_chat_history_json()` called on every Streamlit rerun — safe for now but a backup restore of `chat_history.json` would silently re-run migration and insert a duplicate conversation. Consider guarding with a session_state one-time flag.
+- Markdown rendering of user-supplied conversation title in `st.button` label — crafted first message could spoof adjacent controls. No real attack surface in single-user local deployment; revisit if multi-user mode is ever added.
+
+## Deferred from: code review of 6-5-context-slider-and-history-wiring (2026-05-15)
+
+- No content-length cap on history payload — context_n=10 with long responses could produce a large POST body causing write-timeout or server 413. Acceptable for single-user LARP deployment; revisit if response lengths grow.
