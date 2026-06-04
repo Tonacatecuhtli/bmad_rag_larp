@@ -11,7 +11,6 @@ A private, locally-executed German-language LARP lore retrieval system. Ask ques
   # then cd into the repo — pyenv auto-activates 3.11
   ```
 - [Ollama](https://ollama.ai) installed and running locally
-- Tesseract OCR with German language pack: `brew install tesseract tesseract-lang`
 - Google Cloud project with Drive API enabled (for corpus sync)
 
 ## Quick Start
@@ -20,24 +19,24 @@ A private, locally-executed German-language LARP lore retrieval system. Ask ques
 # 1. Clone and set up Python environment
 git clone <repo-url>
 cd bmad_rag_larp
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
 
-# 2. Configure environment
+# 2. Install macOS + Python dependencies
+make setup
+
+# 3. Configure environment
 cp .env.example .env
 # Edit .env: set DRIVE_FOLDER_ID and DRIVE_CREDENTIALS_FILE at minimum
 
-# 3. Pull the LLM model
+# 4. Pull the LLM model
 ollama pull gemma4:26b
 
-# 4. Sync corpus, extract, chunk, and embed
+# 5. Sync corpus, extract, chunk, and embed
 make ingest
 
-# 5. Start the query server
+# 6. Start the query server
 make serve
 
-# 6. Open the chat UI (in a separate terminal)
+# 7. Open the chat UI (in a separate terminal)
 make ui
 ```
 
